@@ -24,6 +24,7 @@ T.AbstractButton {
     property real artworkSize: Math.max(120, width)
     property int titleLines: 2
     property bool wavyOnHover: !circular
+    property bool calmHover: false
 
     signal secondaryClicked()
 
@@ -31,11 +32,11 @@ T.AbstractButton {
     implicitHeight: column.implicitHeight
     hoverEnabled: true
     focusPolicy: Qt.TabFocus
-    scale: down ? 0.95 : (hovered ? 1.03 : 1)
+    scale: root.calmHover ? 1.0 : (down ? 0.95 : (hovered ? 1.03 : 1))
     opacity: down ? 0.86 : 1
 
     Behavior on scale {
-        enabled: !Appearance.performanceMode
+        enabled: !Appearance.performanceMode && !root.calmHover
         Bounce {}
     }
 
@@ -44,6 +45,15 @@ T.AbstractButton {
     contentItem: Column {
         id: column
         spacing: 8
+        scale: (root.calmHover && root.down) ? 0.98 : 1.0
+
+        Behavior on scale {
+            enabled: !Appearance.performanceMode && root.calmHover
+            NumberAnimation {
+                duration: Appearance.duration(120)
+                easing.type: Easing.OutCubic
+            }
+        }
 
         MediaArtwork {
             id: artwork
@@ -56,7 +66,8 @@ T.AbstractButton {
             current: root.current
             badgeSymbol: root.badgeSymbol
             hovered: root.hovered
-            wavy: root.wavyOnHover && root.hovered
+            calmHover: root.calmHover
+            wavy: root.wavyOnHover && !root.calmHover && root.hovered
         }
 
         StyledText {
@@ -89,9 +100,9 @@ T.AbstractButton {
         }
     }
 
-    property real tiltAcross: pointer.hovered && !Appearance.performanceMode
+    property real tiltAcross: (!root.calmHover && pointer.hovered && !Appearance.performanceMode)
                               ? (Math.max(0, Math.min(1, pointer.point.position.x / Math.max(1, width))) - 0.5) * 12 : 0
-    property real tiltDown: pointer.hovered && !Appearance.performanceMode
+    property real tiltDown: (!root.calmHover && pointer.hovered && !Appearance.performanceMode)
                             ? (0.5 - Math.max(0, Math.min(1, pointer.point.position.y / Math.max(1, root.artworkSize)))) * 10 : 0
     readonly property bool tiltSmoothing: !pointer.hovered || enterTiltTimer.running
 
