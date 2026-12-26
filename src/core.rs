@@ -16,6 +16,7 @@ use crate::discord::Discord;
 use crate::history;
 use crate::lastfm::{Lastfm, LastfmConfig};
 use crate::mpris::{Action as MprisAction, Meta as MprisMeta, Mpris, Status as MprisStatus};
+use crate::ynison::{LocalPlaybackSnapshot, LocalTrackMeta, Ynison, YnisonAction};
 
 pub const EVENT_LOGIN_STATUS: i32 = 1;
 pub const EVENT_LOGIN_DEVICE_CODE: i32 = 2;
@@ -264,10 +265,17 @@ impl WaveState {
     }
 }
 
+const STREAM_INFO_CACHE_TTL: Duration = Duration::from_secs(45);
+const STREAM_INFO_CACHE_MAX: usize = 32;
+const HEAD_CACHE_MAX: usize = 8;
+const QUEUE_HEAD_PREFETCH_AHEAD: usize = 5;
+const MAX_CONCURRENT_HEAD_PREFETCHES: usize = 3;
+
 #[derive(Default)]
 pub struct State {
     pub wave_groups: Vec<crate::wave::Group>,
     pub wave_selected: HashMap<String, String>,
+    pub wave_wheel: Vec<crate::wave::WheelPreset>,
     pub search_query: String,
     pub search_filter: String,
     pub search_suggest_seq: u64,
@@ -288,11 +296,16 @@ pub struct State {
     pub audio_quality: String,
     pub download_quality: String,
     pub normalize_volume: bool,
+    pub slopless_enabled: bool,
+    pub yandex_ai_reduction: bool,
     pub ai_music_behavior: String,
     pub ai_strict_tracks: bool,
     pub show_ai_labels: bool,
     pub history_generation: Option<u64>,
     pub current_play_id: String,
+    pub current_play_from: String,
+    pub current_play_context: Option<String>,
+    pub current_play_context_item: Option<String>,
     pub play_scrobbled: bool,
     pub view_cover_uri: Option<String>,
     pub api: Option<Api>,
@@ -315,7 +328,15 @@ pub struct State {
     pub view_id: u64,
     pub page: i32,
     pub audio_started: bool,
+    pub playing_from_cache_gen: Option<u64>,
+    pub in_flight_prefetches: HashMap<String, tokio::task::AbortHandle>,
+    pub in_flight_head_prefetches: HashMap<String, tokio::task::AbortHandle>,
+    pub stream_info_cache: HashMap<(String, String), (api::StreamInfo, std::time::Instant)>,
+    pub prefetched_heads:
+        HashMap<(String, String), (cache::PrefetchedHead, api::StreamInfo, std::time::Instant)>,
     pub last_saved_sec: u64,
+    pub last_ynison_heartbeat_sec: u64,
+    pub playback_speed: f64,
     pub repeat_mode: u8,
     pub shuffle: bool,
     pub unshuffled_queue: Option<Vec<Track>>,
@@ -343,6 +364,8 @@ pub struct YMusicCore {
     pub mpris: Mpris,
     pub discord: Discord,
     pub lastfm: Lastfm,
+    pub ynison: Ynison,
+    pub ynison_applying_remote: AtomicBool,
     pub sink: Arc<dyn EventSink>,
     pub hooks: Arc<crate::hooks::HookPipeline>,
 }
@@ -717,6 +740,61 @@ fn current_track(st: &State) -> Option<&Track> {
     st.current.and_then(|i| st.queue.get(i))
 }
 
+fn resolve_play_context(st: &State) -> (String, Option<String>, Option<String>) {
+    if let Some(w) = &st.wave {
+        return (
+            "desktop_win-home-radio-default".to_string(),
+            Some("radio".to_string()),
+            Some(w.seed.clone()),
+        );
+    }
+    if let Some(pl) = &st.active_playlist {
+        return (
+            "desktop_win-playlist-playlist-default".to_string(),
+            Some("playlist".to_string()),
+            Some(format!("{}:{}", pl.uid, pl.kind)),
+        );
+    }
+    if let Some(aid) = &st.active_album_id {
+        return (
+            "desktop_win-album-album-default".to_string(),
+            Some("album".to_string()),
+            Some(aid.clone()),
+        );
+    }
+    if let Some((artist_id, _)) = &st.viewed_artist_id {
+        return (
+            "desktop_win-artist-artist-default".to_string(),
+            Some("artist".to_string()),
+            Some(artist_id.clone()),
+        );
+    }
+    if st.page == 2 && st.uid > 0 {
+        return (
+            "desktop_win-collection-playlist-default".to_string(),
+            Some("playlist".to_string()),
+            Some(format!("{}:3", st.uid)),
+        );
+    }
+    (
+        "desktop_win-home-playlist_of_the_day-playlist-default".to_string(),
+        Some("various".to_string()),
+        None,
+    )
+}
+
+fn active_wave_selected(st: &State) -> HashMap<String, String> {
+    if st
+        .wave
+        .as_ref()
+        .is_some_and(|w| w.seed != "user:onyourwave")
+    {
+        HashMap::new()
+    } else {
+        st.wave_selected.clone()
+    }
+}
+
 fn current_list_index(st: &State) -> i32 {
     let Some(cur) = current_track(st) else {
         return -1;
@@ -914,6 +992,8 @@ mod queue_tests {
             mpris,
             discord: Discord::spawn(),
             lastfm: Lastfm::disabled(),
+            ynison: Ynison::disabled(),
+            ynison_applying_remote: AtomicBool::new(false),
             hooks: Arc::new(crate::hooks::HookPipeline::default()),
             sink: Arc::new(CaptureSink(events.clone())),
         });
@@ -948,6 +1028,8 @@ mod queue_tests {
             mpris: mpris2,
             discord: Discord::spawn(),
             lastfm: Lastfm::disabled(),
+            ynison: Ynison::disabled(),
+            ynison_applying_remote: AtomicBool::new(false),
             hooks: Arc::new(crate::hooks::HookPipeline::default()),
             sink: Arc::new(CaptureSink(events2.clone())),
         });
@@ -1044,6 +1126,8 @@ mod queue_tests {
             mpris,
             discord: Discord::spawn(),
             lastfm: Lastfm::disabled(),
+            ynison: Ynison::disabled(),
+            ynison_applying_remote: AtomicBool::new(false),
             hooks: Arc::new(crate::hooks::HookPipeline::default()),
             sink: Arc::new(CaptureSink(events.clone())),
         });
@@ -1095,6 +1179,8 @@ mod queue_tests {
             mpris,
             discord: Discord::spawn(),
             lastfm: Lastfm::disabled(),
+            ynison: Ynison::disabled(),
+            ynison_applying_remote: AtomicBool::new(false),
             hooks: Arc::new(crate::hooks::HookPipeline::default()),
             sink: Arc::new(CaptureSink(events.clone())),
         });
@@ -1146,6 +1232,8 @@ mod queue_tests {
             mpris,
             discord: Discord::spawn(),
             lastfm: Lastfm::disabled(),
+            ynison: Ynison::disabled(),
+            ynison_applying_remote: AtomicBool::new(false),
             hooks: Arc::new(crate::hooks::HookPipeline::default()),
             sink: Arc::new(CaptureSink(events)),
         });
@@ -1192,6 +1280,8 @@ mod queue_tests {
             mpris,
             discord: Discord::spawn(),
             lastfm: Lastfm::disabled(),
+            ynison: Ynison::disabled(),
+            ynison_applying_remote: AtomicBool::new(false),
             hooks: Arc::new(crate::hooks::HookPipeline::default()),
             sink: Arc::new(CaptureSink(events.clone())),
         });
@@ -1362,6 +1452,40 @@ impl YMusicCore {
                         .send_feature("wave_error", serde_json::json!({"message": e.to_string()})),
                 }
             }
+            "wave_wheel_apply" => {
+                let preset_id = cmd["id"].as_str().unwrap_or("").trim();
+                let preset = {
+                    let st = self.state.lock();
+                    crate::wave::find_wheel_preset(&st.wave_wheel, preset_id).cloned()
+                };
+                let Some(preset) = preset else {
+                    self.send_feature(
+                        "wave_error",
+                        serde_json::json!({"message": "Пресет волны больше недоступен. Обновите настройки."}),
+                    );
+                    return;
+                };
+                let Some((first_seed, rest)) = preset.seeds.split_first() else {
+                    self.send_feature(
+                        "wave_error",
+                        serde_json::json!({"message": "У пресета волны не указан seed."}),
+                    );
+                    return;
+                };
+                let title = if first_seed == "user:onyourwave"
+                    || first_seed.starts_with("diversity:reshuffle")
+                {
+                    "Моя волна".to_string()
+                } else {
+                    format!("Моя волна · {}", preset.name)
+                };
+                self.start_wave_filtered(
+                    first_seed.clone(),
+                    title,
+                    rest.to_vec(),
+                    Some(HashMap::new()),
+                );
+            }
             "history" => {
                 self.send_history_tracks(crate::history::load());
                 if let Some(api) = self.api() {
@@ -1478,6 +1602,8 @@ impl YMusicCore {
             "set_speed" => {
                 let speed = cmd["speed"].as_f64().unwrap_or(1.0) as f32;
                 self.audio.set_speed(speed);
+                self.state.lock().playback_speed = f64::from(speed);
+                self.push_ynison_state(false);
             }
             "set_sleep_fade" => {
                 let factor = cmd["gain"]
@@ -1671,6 +1797,40 @@ impl YMusicCore {
                 config::update_settings(|s| s.normalize_volume = enabled);
                 self.send_view_feature();
             }
+            "set_slopless_enabled" => {
+                let enabled = cmd["enabled"].as_bool().unwrap_or(true);
+                self.state.lock().slopless_enabled = enabled;
+                config::update_settings(|s| s.slopless_enabled = enabled);
+                self.send_view_feature();
+                self.refresh_rows();
+            }
+            "set_yandex_ai_reduction" => {
+                let enabled = cmd["enabled"].as_bool().unwrap_or(false);
+                let Some(api) = self.api() else { return };
+                let uid = self.state.lock().uid;
+                let this = self.clone();
+                self.rt_handle.spawn(async move {
+                    match api.set_ai_content_reduction(enabled).await {
+                        Ok(actual) => {
+                            {
+                                let mut st = this.state.lock();
+                                if st.uid != uid {
+                                    return;
+                                }
+                                st.yandex_ai_reduction = actual;
+                            }
+                            this.send_view_feature();
+                        }
+                        Err(e) => {
+                            this.error(&format!("Не удалось изменить настройку «Меньше ИИ»: {e}"));
+                            this.send_view_feature();
+                        }
+                    }
+                });
+            }
+            "load_account_settings" => {
+                self.load_account_settings();
+            }
             "set_ai_music_behavior" => {
                 let behavior = match cmd["behavior"].as_str().unwrap_or("skip_if_not_liked") {
                     "dislike" => "dislike",
@@ -1731,6 +1891,61 @@ impl YMusicCore {
                         .unwrap_or_else(|| cur.lastfm_custom_api_secret.unwrap_or_default()),
                 };
                 self.lastfm.set_config(next);
+            }
+            "set_ynison_config" => {
+                let cur = config::load_settings();
+                let enabled = cmd["enabled"].as_bool().unwrap_or(cur.ynison_enabled);
+                let device_name = cmd["deviceName"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        cur.ynison_device_name
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| "ymusic".to_string())
+                    });
+                let name_for_cfg = device_name.clone();
+                self.rt_handle.spawn_blocking(move || {
+                    config::update_settings(|s| {
+                        s.ynison_enabled = enabled;
+                        s.ynison_device_name = Some(name_for_cfg);
+                    });
+                });
+                self.ynison.set_config(enabled, device_name);
+            }
+            "ynison_select_device" => {
+                if let Some(id) = cmd["deviceId"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    if id == self.ynison.device_id() && self.ynison.is_self_active() {
+                        self.push_ynison_state(true);
+                    } else {
+                        self.ynison.select_device(id.to_string());
+                    }
+                }
+            }
+            "ynison_remote_toggle" => {
+                self.ynison.remote_toggle();
+            }
+            "ynison_remote_next" => {
+                self.ynison.remote_next();
+            }
+            "ynison_remote_prev" => {
+                self.ynison.remote_prev();
+            }
+            "ynison_remote_seek" => {
+                if let Some(ms) = cmd["positionMs"].as_i64() {
+                    self.ynison.remote_seek(ms);
+                }
+            }
+            "ynison_remote_volume" => {
+                if let Some(id) = cmd["deviceId"].as_str().map(str::trim).filter(|s| !s.is_empty())
+                    && let Some(vol) = cmd["volume"].as_f64()
+                {
+                    self.ynison.remote_volume(id.to_string(), vol);
+                }
+            }
+            "ynison_reconnect" => {
+                self.ynison.reconnect();
             }
             "search_suggest" => {
                 let part = cmd["part"].as_str().unwrap_or("").trim().to_string();
@@ -2255,17 +2470,130 @@ impl YMusicCore {
         self.persist_session();
     }
 
+    fn make_refresh_urls_fn(api: Api, track_id: String, quality: String) -> cache::RefreshUrlsFn {
+        Arc::new(move || {
+            let api = api.clone();
+            let id = track_id.clone();
+            let q = quality.clone();
+            Box::pin(async move {
+                let refreshed = api.track_stream_info(&id, &q).await?;
+                Ok(refreshed.urls)
+            })
+        })
+    }
+
+    async fn resolve_stream_info(
+        &self,
+        api: &Api,
+        track_id: &str,
+        quality: &str,
+    ) -> anyhow::Result<api::StreamInfo> {
+        let key = (track_id.to_string(), quality.to_string());
+        {
+            let mut st = self.state.lock();
+            if let Some((info, cached_at)) = st.stream_info_cache.get(&key) {
+                if cached_at.elapsed() < STREAM_INFO_CACHE_TTL {
+                    return Ok(info.clone());
+                }
+                st.stream_info_cache.remove(&key);
+            }
+        }
+        let info = api.track_stream_info(track_id, quality).await?;
+        {
+            let now = std::time::Instant::now();
+            let mut st = self.state.lock();
+            st.stream_info_cache
+                .retain(|_, (_, ts)| now.duration_since(*ts) < STREAM_INFO_CACHE_TTL);
+            while st.stream_info_cache.len() >= STREAM_INFO_CACHE_MAX {
+                if let Some(oldest_key) = st
+                    .stream_info_cache
+                    .iter()
+                    .min_by_key(|(_, (_, ts))| *ts)
+                    .map(|(k, _)| k.clone())
+                {
+                    st.stream_info_cache.remove(&oldest_key);
+                } else {
+                    break;
+                }
+            }
+            st.stream_info_cache.insert(key, (info.clone(), now));
+        }
+        Ok(info)
+    }
+
+    async fn download_track_with_info(
+        api: &Api,
+        track_id: &str,
+        quality: &str,
+        info: api::StreamInfo,
+        path: &std::path::Path,
+    ) -> anyhow::Result<api::StreamInfo> {
+        let refresh = Self::make_refresh_urls_fn(
+            api.clone(),
+            track_id.to_string(),
+            quality.to_string(),
+        );
+        cache::download_to_file_resilient(api.http(), info.urls.clone(), Some(refresh), path)
+            .await?;
+        Ok(info)
+    }
+
+    async fn download_track_with_fallback(
+        api: &Api,
+        track_id: &str,
+        quality: &str,
+        path: &std::path::Path,
+    ) -> anyhow::Result<api::StreamInfo> {
+        let info = api.track_stream_info(track_id, quality).await?;
+        Self::download_track_with_info(api, track_id, quality, info, path).await
+    }
+
+    fn cancel_prefetch_for(&self, track_id: &str) {
+        let mut st = self.state.lock();
+        if let Some(handle) = st.in_flight_prefetches.remove(track_id) {
+            handle.abort();
+        }
+        if let Some(handle) = st.in_flight_head_prefetches.remove(track_id) {
+            handle.abort();
+        }
+    }
+
+    fn prune_stale_prefetches(&self, keep_ids: &[&str]) {
+        let mut st = self.state.lock();
+        st.in_flight_prefetches.retain(|id, handle| {
+            if keep_ids.contains(&id.as_str()) {
+                true
+            } else {
+                handle.abort();
+                false
+            }
+        });
+        st.in_flight_head_prefetches.retain(|id, handle| {
+            if keep_ids.contains(&id.as_str()) {
+                true
+            } else {
+                handle.abort();
+                false
+            }
+        });
+    }
+
     pub fn download_collection(self: Arc<Self>) {
         let Some(api) = self.api() else {
             self.error("Для загрузки нужен вход");
             return;
         };
-        let (tracks, title, uid) = {
+        let (tracks, title, uid, quality) = {
             let st = self.state.lock();
             if !st.collection_downloadable || st.list.is_empty() {
                 return;
             }
-            (st.list.clone(), "Загрузка коллекции".to_string(), st.uid)
+            let q = match st.download_quality.as_str() {
+                "flac" => "lossless".to_string(),
+                "match" => st.audio_quality.clone(),
+                _ => "hq".to_string(),
+            };
+            (st.list.clone(), "Загрузка коллекции".to_string(), st.uid, q)
         };
         if self.batch_running.swap(true, Ordering::SeqCst) {
             self.error("Уже идёт загрузка коллекции");
@@ -2273,45 +2601,202 @@ impl YMusicCore {
         }
         self.batch_cancel.store(false, Ordering::SeqCst);
         self.batch_cancel_tx.send_replace(false);
-        let mut cancel = self.batch_cancel_tx.subscribe();
+        let cancel = self.batch_cancel_tx.subscribe();
         let this = self.clone();
         self.rt_handle.spawn(async move {
-            let total = tracks.len();
-            let mut done = 0;
-            let mut failed = 0;
-            for track in tracks {
-                if this.batch_cancel.load(Ordering::SeqCst) || this.state.lock().uid != uid { break; }
-                this.send_feature("batch", serde_json::json!({"running": true, "done": done, "total": total, "failed": failed, "title": track.title}));
-                let download = async {
-                    if !cache::is_offline(&track.id) {
-                        anyhow::ensure!(track.available, "трек недоступен");
-                        let url = api.track_direct_url(&track.id).await?;
-                        let path = cache::offline_track_path(&track.id).ok_or_else(|| anyhow::anyhow!("нет каталога данных"))?;
-                        cache::download_to_file(api.http(), &url, &path).await?;
-                    }
-                    cache::download_offline_cover(api.http(), &track).await;
-                    let metadata = track.clone();
-                    tokio::task::spawn_blocking(move || cache::save_offline_metadata(&metadata)).await??;
-                    Ok::<(), anyhow::Error>(())
-                };
-                let result = tokio::select! {
-                    biased;
-                    _ = cancel.changed() => break,
-                    result = download => result,
-                };
-                if result.is_err() { failed += 1; }
-                done += 1;
+            use std::sync::atomic::AtomicUsize;
+
+            async fn download_offline_bundle(
+                api: &Api,
+                track: &Track,
+                quality: &str,
+            ) -> anyhow::Result<()> {
+                if !cache::is_offline(&track.id) {
+                    anyhow::ensure!(track.available, "трек недоступен");
+                    let path = cache::offline_track_path(&track.id)
+                        .ok_or_else(|| anyhow::anyhow!("нет каталога данных"))?;
+                    YMusicCore::download_track_with_fallback(api, &track.id, quality, &path)
+                        .await?;
+                }
+                cache::download_offline_cover(api.http(), track).await;
+                let metadata = track.clone();
+                tokio::task::spawn_blocking(move || cache::save_offline_metadata(&metadata))
+                    .await??;
+                Ok(())
             }
+
+            let total = tracks.len();
+            let tracks_arc = Arc::new(tracks);
+            let next_idx = Arc::new(AtomicUsize::new(0));
+            let done_counter = Arc::new(AtomicUsize::new(0));
+            let failed_tracks = Arc::new(Mutex::new(Vec::<Track>::new()));
+            let worker_count = total.clamp(1, 3);
+
+            this.send_feature(
+                "batch",
+                serde_json::json!({
+                    "running": true,
+                    "done": 0,
+                    "total": total,
+                    "failed": 0,
+                    "title": tracks_arc.first().map(|t| t.title.as_str()).unwrap_or(&title),
+                }),
+            );
+
+            let mut handles = Vec::with_capacity(worker_count);
+            for _ in 0..worker_count {
+                let this_w = this.clone();
+                let api_w = api.clone();
+                let quality_w = quality.clone();
+                let tracks_w = tracks_arc.clone();
+                let next_idx_w = next_idx.clone();
+                let done_w = done_counter.clone();
+                let failed_w = failed_tracks.clone();
+                let mut cancel_rx = cancel.clone();
+
+                handles.push(tokio::spawn(async move {
+                    loop {
+                        if this_w.batch_cancel.load(Ordering::SeqCst)
+                            || *cancel_rx.borrow()
+                            || this_w.state.lock().uid != uid
+                        {
+                            break;
+                        }
+                        let idx = next_idx_w.fetch_add(1, Ordering::SeqCst);
+                        let Some(track) = tracks_w.get(idx) else {
+                            break;
+                        };
+                        let cur_done = done_w.load(Ordering::SeqCst);
+                        let cur_failed = failed_w.lock().len();
+                        this_w.send_feature(
+                            "batch",
+                            serde_json::json!({
+                                "running": true,
+                                "done": cur_done,
+                                "total": total,
+                                "failed": cur_failed,
+                                "title": track.title,
+                            }),
+                        );
+                        let res = tokio::select! {
+                            biased;
+                            _ = cancel_rx.changed() => break,
+                            r = download_offline_bundle(&api_w, track, &quality_w) => r,
+                        };
+                        if res.is_err() && track.available {
+                            failed_w.lock().push(track.clone());
+                        } else if res.is_err() {
+                            // Недоступный трек также учитываем как ошибку, но без повторного прохода
+                            failed_w.lock().push(track.clone());
+                        }
+                        let finished = done_w.fetch_add(1, Ordering::SeqCst) + 1;
+                        let new_failed = failed_w.lock().len();
+                        this_w.send_feature(
+                            "batch",
+                            serde_json::json!({
+                                "running": true,
+                                "done": finished,
+                                "total": total,
+                                "failed": new_failed,
+                                "title": track.title,
+                            }),
+                        );
+                    }
+                }));
+            }
+
+            for h in handles {
+                let _ = h.await;
+            }
+
+            let mut cancelled = this.batch_cancel.load(Ordering::SeqCst)
+                || *cancel.borrow()
+                || this.state.lock().uid != uid;
+            let done = done_counter.load(Ordering::SeqCst).min(total);
+
+            // Повторный проход для доступных треков, упавших из-за кратковременного обрыва сети
+            let retry_candidates: Vec<Track> = if !cancelled {
+                failed_tracks.lock().clone()
+            } else {
+                Vec::new()
+            };
+            let mut failed = failed_tracks.lock().len();
+
+            if !cancelled && retry_candidates.iter().any(|t| t.available) {
+                let mut cancel_rx = cancel.clone();
+                let slept = tokio::select! {
+                    biased;
+                    _ = cancel_rx.changed() => false,
+                    _ = tokio::time::sleep(Duration::from_millis(1200)) => true,
+                };
+                if slept {
+                    for track in retry_candidates {
+                        if this.batch_cancel.load(Ordering::SeqCst)
+                            || *cancel_rx.borrow()
+                            || this.state.lock().uid != uid
+                        {
+                            cancelled = true;
+                            break;
+                        }
+                        if !track.available {
+                            continue;
+                        }
+                        this.send_feature(
+                            "batch",
+                            serde_json::json!({
+                                "running": true,
+                                "done": done,
+                                "total": total,
+                                "failed": failed,
+                                "title": format!("Повтор: {}", track.title),
+                            }),
+                        );
+                        let res = tokio::select! {
+                            biased;
+                            _ = cancel_rx.changed() => {
+                                cancelled = true;
+                                break;
+                            }
+                            r = download_offline_bundle(&api, &track, &quality) => r,
+                        };
+                        if res.is_ok() {
+                            failed = failed.saturating_sub(1);
+                        }
+                    }
+                } else {
+                    cancelled = true;
+                }
+            }
+
             this.batch_running.store(false, Ordering::SeqCst);
-            let cancelled = done < total;
-            this.send_feature("batch", serde_json::json!({"running": false, "done": done, "total": total, "failed": failed, "cancelled": cancelled, "title": title}));
+            let cancelled = cancelled || done < total;
+            this.send_feature(
+                "batch",
+                serde_json::json!({
+                    "running": false,
+                    "done": done,
+                    "total": total,
+                    "failed": failed,
+                    "cancelled": cancelled,
+                    "title": title,
+                }),
+            );
             this.refresh_rows();
             let showing_downloads = this.state.lock().page == 7;
-            if showing_downloads { this.clone().load_downloads(); }
+            if showing_downloads {
+                this.clone().load_downloads();
+            }
             if !cancelled && failed == 0 {
                 this.notify(format!("Загрузка завершена: {done}/{total}"));
             } else {
-                this.error(format!("{}: {done}/{total}, ошибок: {failed}", if cancelled { "Загрузка остановлена" } else { "Загрузка завершена" }));
+                this.error(format!(
+                    "{}: {done}/{total}, ошибок: {failed}",
+                    if cancelled {
+                        "Загрузка остановлена"
+                    } else {
+                        "Загрузка завершена"
+                    }
+                ));
             }
         });
     }
@@ -2333,6 +2818,7 @@ impl YMusicCore {
         let core = Arc::new_cyclic(|me: &std::sync::Weak<YMusicCore>| {
             let me_audio = me.clone();
             let me_mpris = me.clone();
+            let me_ynison = me.clone();
             YMusicCore {
                 batch_running: AtomicBool::new(false),
                 batch_cancel: AtomicBool::new(false),
@@ -2360,6 +2846,12 @@ impl YMusicCore {
                     api::http_client(),
                     sink.clone(),
                 ),
+                ynison: Ynison::spawn_with_sink(rt_handle.clone(), sink.clone(), move |action| {
+                    if let Some(c) = me_ynison.upgrade() {
+                        c.on_ynison(action);
+                    }
+                }),
+                ynison_applying_remote: AtomicBool::new(false),
                 hooks: Arc::new(crate::hooks::HookPipeline::default()),
                 sink,
             }
@@ -2367,6 +2859,11 @@ impl YMusicCore {
 
         let settings = config::load_settings();
         core.lastfm.load_initial(&settings);
+        let ynison_dev_id = core.ynison.load_initial(&settings);
+        if settings.ynison_device_id.as_deref().is_none_or(|s| s.trim().is_empty()) {
+            let dev_id_for_cfg = ynison_dev_id;
+            config::update_settings(|s| s.ynison_device_id = Some(dev_id_for_cfg));
+        }
         let initial_vol = settings.volume;
         core.audio.set_volume(perceptual(initial_vol));
         core.mpris.set_volume(initial_vol);
@@ -2407,6 +2904,7 @@ impl YMusicCore {
             } else {
                 "skip_if_not_liked".to_string()
             };
+            st.slopless_enabled = settings.slopless_enabled;
             st.ai_strict_tracks = settings.ai_strict_tracks;
             st.show_ai_labels = settings.show_ai_labels;
             st.wave_selected = settings.wave_selected.clone();
@@ -2460,6 +2958,7 @@ impl YMusicCore {
             if core.state.lock().page != 7 {
                 core.clone().load_home();
             }
+            core.ynison.set_token(Some(token.clone()));
             core.clone().verify_startup_account(token);
         } else {
             core.send_event(
@@ -2716,6 +3215,7 @@ impl YMusicCore {
                             st.api = None;
                             st.uid = 0;
                         }
+                        this.ynison.set_token(None);
                         this.send_event(
                             EVENT_LOGIN_STATUS,
                             &LoginStatusPayload {
@@ -2798,6 +3298,7 @@ impl YMusicCore {
                         st.api = Some(api);
                         st.uid = account.uid;
                     }
+                    this.ynison.set_token(Some(token));
                     this.send_event(EVENT_LOGIN_STATUS, &LoginStatusPayload {
                         logged_in: true,
                         busy: false,
@@ -2839,6 +3340,7 @@ impl YMusicCore {
                                 st.liked_ids = likes_view.tracks.into_iter().map(|t| t.id).collect();
                             }
                         }
+                        this.ynison.set_token(Some(token));
 
                         this.send_event(EVENT_LOGIN_STATUS, &LoginStatusPayload {
                             logged_in: true,
@@ -2911,6 +3413,7 @@ impl YMusicCore {
         self.mpris.set_stopped();
         self.discord.set_stopped();
         self.lastfm.set_stopped();
+        self.ynison.set_token(None);
         self.send_playback_state(false);
         self.send_queue();
 
@@ -2995,6 +3498,8 @@ impl YMusicCore {
             download_quality,
             normalize_volume,
             ai_music_behavior,
+            slopless_enabled,
+            yandex_ai_reduction,
             ai_strict_tracks,
             show_ai_labels,
         ) = {
@@ -3050,6 +3555,8 @@ impl YMusicCore {
                 dq,
                 st.normalize_volume,
                 ai_beh,
+                st.slopless_enabled,
+                st.yandex_ai_reduction,
                 st.ai_strict_tracks,
                 st.show_ai_labels,
             )
@@ -3067,6 +3574,8 @@ impl YMusicCore {
                 "download_quality": download_quality,
                 "normalize_volume": normalize_volume,
                 "ai_music_behavior": ai_music_behavior,
+                "slopless_enabled": slopless_enabled,
+                "yandex_ai_reduction": yandex_ai_reduction,
                 "ai_strict_tracks": ai_strict_tracks,
                 "show_ai_labels": show_ai_labels,
             }),
@@ -3989,9 +4498,9 @@ impl YMusicCore {
         }
         let this = self.clone();
         self.rt_handle.spawn(async move {
-            let res: anyhow::Result<(HashSet<String>, Vec<Track>)> = async {
+            let res: anyhow::Result<(HashSet<String>, Vec<Track>, Option<String>)> = async {
                 let uid = this.ensure_uid(&api).await?;
-                let entries = api.liked_track_entries(uid).await?;
+                let (entries, latest_date) = api.liked_track_entries_with_latest(uid).await?;
                 let liked_set: HashSet<String> = entries.iter().map(|(id, _)| id.clone()).collect();
 
                 let mut known_tracks: HashMap<String, Track> = {
@@ -4026,19 +4535,23 @@ impl YMusicCore {
                     .filter_map(|(id, _)| known_tracks.get(&id).cloned())
                     .collect();
 
-                Ok((liked_set, tracks))
+                Ok((liked_set, tracks, latest_date))
             }
             .await;
 
             match res {
-                Ok((liked_set, tracks)) => {
+                Ok((liked_set, tracks, latest_date)) => {
                     this.finish_fetching_view("likes", true);
                     this.state.lock().liked_ids = liked_set;
+                    let subtitle = match latest_date {
+                        Some(d) => format!("Последнее добавление: {d}"),
+                        None => String::new(),
+                    };
                     this.apply_cached_view(
                         view,
                         Some("likes"),
                         Some("Мне нравится".into()),
-                        Some("".into()),
+                        Some(subtitle),
                         Vec::new(),
                         tracks,
                         None,
@@ -4060,7 +4573,7 @@ impl YMusicCore {
             if let Some(w) = st
                 .wave
                 .as_ref()
-                .filter(|w| w.seed == seed && !w.tracks.is_empty())
+                .filter(|w| (seed == "user:onyourwave" || w.seed == seed) && !w.tracks.is_empty())
             {
                 let tracks = w.tracks.clone();
                 let w_title = w.title.clone();
@@ -4080,13 +4593,14 @@ impl YMusicCore {
                     .collect();
                 st.list = tracks;
                 let cur = current_list_index(&st);
-                Some((view, w_title, tracks_p, cur))
+                let selected = active_wave_selected(&st);
+                Some((view, w_title, tracks_p, cur, selected))
             } else {
                 None
             }
         };
 
-        if let Some((_view, w_title, tracks_p, cur)) = existing {
+        if let Some((_view, w_title, tracks_p, cur, selected)) = existing {
             self.send_view_feature();
             self.send_event(
                 EVENT_VIEW_HEADER,
@@ -4113,6 +4627,7 @@ impl YMusicCore {
                     current_index: cur,
                 },
             );
+            self.send_feature("wave_applied", serde_json::json!({"selected": selected}));
             return;
         }
 
@@ -4134,10 +4649,17 @@ impl YMusicCore {
         let uid = self.state.lock().uid;
         let this = self.clone();
         self.rt_handle.spawn(async move {
-            let result = api.wave_settings().await;
+            let (result, wheel_result) = tokio::join!(api.wave_settings(), api.wave_wheel());
             if this.state.lock().uid != uid {
                 return;
             }
+            let wheel = match wheel_result {
+                Ok(resp) => crate::wave::wheel_presets(&resp),
+                Err(e) => {
+                    eprintln!("Wave wheel load error: {e:#}");
+                    Vec::new()
+                }
+            };
             match result {
                 Ok(response) => {
                     let groups = crate::wave::groups(&response);
@@ -4147,6 +4669,7 @@ impl YMusicCore {
                             return;
                         }
                         st.wave_groups = groups.clone();
+                        st.wave_wheel = wheel.clone();
                         st.wave_selected.retain(|key, seed| {
                             groups
                                 .iter()
@@ -4167,11 +4690,11 @@ impl YMusicCore {
                                 }
                             }
                         }
-                        st.wave_selected.clone()
+                        active_wave_selected(&st)
                     };
                     this.send_feature(
                         "wave_settings",
-                        serde_json::json!({"groups": groups, "selected": selected}),
+                        serde_json::json!({"groups": groups, "selected": selected, "wheel": wheel}),
                     );
                 }
                 Err(e) => this.send_feature(
@@ -4179,6 +4702,46 @@ impl YMusicCore {
                     serde_json::json!({"message": format!("Не удалось получить фильтры: {e}")}),
                 ),
             }
+        });
+    }
+
+    pub fn load_wave_wheel(self: Arc<Self>) {
+        let Some(api) = self.api() else { return };
+        let uid = self.state.lock().uid;
+        let this = self.clone();
+        self.rt_handle.spawn(async move {
+            let Ok(resp) = api.wave_wheel().await else {
+                return;
+            };
+            let wheel = crate::wave::wheel_presets(&resp);
+            {
+                let mut st = this.state.lock();
+                if st.uid != uid {
+                    return;
+                }
+                st.wave_wheel = wheel.clone();
+            }
+            this.send_feature("wave_wheel", serde_json::json!({"wheel": wheel}));
+        });
+    }
+
+    pub fn load_account_settings(self: Arc<Self>) {
+        let Some(api) = self.api() else { return };
+        let uid = self.state.lock().uid;
+        let this = self.clone();
+        self.rt_handle.spawn(async move {
+            let Ok(resp) = api.account_settings().await else {
+                return;
+            };
+            let enabled = resp["aiContentReductionEnabled"].as_bool().unwrap_or(false);
+            {
+                let mut st = this.state.lock();
+                if st.uid != uid {
+                    return;
+                }
+                st.yandex_ai_reduction = enabled;
+            }
+            this.send_view_feature();
         });
     }
 
@@ -4255,8 +4818,9 @@ impl YMusicCore {
                 None,
             );
             this.clone().play_index(0, false);
-            let selected = this.state.lock().wave_selected.clone();
+            let selected = active_wave_selected(&this.state.lock());
             this.send_feature("wave_applied", serde_json::json!({"selected": selected}));
+            this.load_wave_wheel();
         });
     }
 
@@ -4682,14 +5246,18 @@ impl YMusicCore {
         }
         let this = self.clone();
         self.rt_handle.spawn(async move {
-            match api.playlist_tracks(owner_uid, kind).await {
-                Ok(tracks) => {
+            match api.playlist_tracks_with_latest(owner_uid, kind).await {
+                Ok((tracks, latest_date)) => {
                     this.finish_fetching_view(&key, true);
+                    let subtitle = match latest_date {
+                        Some(d) => format!("Последнее добавление: {d}"),
+                        None => "Плейлист".into(),
+                    };
                     this.apply_cached_view(
                         view,
                         Some(&key),
                         Some(title),
-                        Some("Плейлист".into()),
+                        Some(subtitle),
                         Vec::new(),
                         tracks,
                         None,
@@ -4904,13 +5472,21 @@ impl YMusicCore {
                 let path = destination
                     .or_else(|| cache::offline_track_path(&track.id))
                     .ok_or_else(|| anyhow::anyhow!("нет каталога данных"))?;
-                let info = api.track_stream_info(&track.id, &audio_quality).await?;
-                cache::download_to_file(api.http(), &info.url, &path).await?;
+                let info =
+                    Self::download_track_with_fallback(&api, &track.id, &audio_quality, &path)
+                        .await?;
                 if offline {
                     cache::download_offline_cover(api.http(), &track).await;
                     let metadata = track.clone();
                     tokio::task::spawn_blocking(move || cache::save_offline_metadata(&metadata))
                         .await??;
+                } else {
+                    let codec = info.codec.clone();
+                    let export_path = path.clone();
+                    tokio::task::spawn_blocking(move || {
+                        crate::flac_remux::finalize_exported_audio(&export_path, &codec)
+                    })
+                    .await??;
                 }
                 Ok(())
             }
@@ -5384,6 +5960,7 @@ impl YMusicCore {
         self.lastfm.set_stopped();
 
         self.set_playing(false, false);
+        self.push_ynison_state(false);
         self.send_event(
             EVENT_PLAYBACK_PROGRESS,
             &PlaybackProgressPayload {
@@ -5405,9 +5982,15 @@ impl YMusicCore {
             prev_track,
             prev_played,
             prev_play_id,
+            prev_from,
+            prev_ctx,
+            prev_ctx_item,
             play_id,
+            cur_from,
+            cur_ctx,
+            cur_ctx_item,
             track,
-            next_track_id,
+            upcoming_track_ids,
             generation,
             api,
             uid,
@@ -5432,10 +6015,16 @@ impl YMusicCore {
             let prev_track = current_track(&st).cloned();
             let prev_played = st.position_secs;
             let prev_play_id = st.current_play_id.clone();
-            let next_track_id = st.queue[index + 1..]
+            let prev_from = std::mem::take(&mut st.current_play_from);
+            let prev_ctx = st.current_play_context.take();
+            let prev_ctx_item = st.current_play_context_item.take();
+            let (cur_from, cur_ctx, cur_ctx_item) = resolve_play_context(&st);
+            let upcoming_track_ids: Vec<String> = st.queue[index + 1..]
                 .iter()
-                .find(|t| t.available)
-                .map(|t| t.id.clone());
+                .filter(|t| t.available)
+                .take(QUEUE_HEAD_PREFETCH_AHEAD)
+                .map(|t| t.id.clone())
+                .collect();
             let duration_secs = track.duration_ms as f64 / 1000.0;
             let initial_pos = start_at.unwrap_or(0.0).clamp(0.0, duration_secs.max(0.0));
             let audio_quality = st.audio_quality.clone();
@@ -5444,7 +6033,12 @@ impl YMusicCore {
             } else {
                 1.0
             };
-            let ai_behavior = st.ai_music_behavior.clone();
+            let slopless_enabled = st.slopless_enabled;
+            let ai_behavior = if slopless_enabled {
+                st.ai_music_behavior.clone()
+            } else {
+                "nothing".to_string()
+            };
             let ai_strict = st.ai_strict_tracks;
             let can_auto_skip = st.wave.is_some()
                 || st.queue[index + 1..].iter().any(|t| {
@@ -5452,17 +6046,17 @@ impl YMusicCore {
                 });
             st.current = Some(index);
             st.generation += 1;
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis();
-            let play_id = format!("{}-{}-{}", uid, st.generation, now_ms);
+            let play_id = crate::ynison::new_uuid_v4();
             st.current_play_id = play_id.clone();
+            st.current_play_from = cur_from.clone();
+            st.current_play_context = cur_ctx.clone();
+            st.current_play_context_item = cur_ctx_item.clone();
             st.play_scrobbled = false;
             st.duration_secs = duration_secs;
             st.position_secs = initial_pos;
             st.last_saved_sec = 0;
             st.audio_started = true;
+            st.playing_from_cache_gen = None;
             st.history_generation = None;
             st.resume_at = (initial_pos > 0.0).then_some(initial_pos);
             let liked = st.liked_ids.contains(&track.id);
@@ -5470,9 +6064,15 @@ impl YMusicCore {
                 prev_track,
                 prev_played,
                 prev_play_id,
+                prev_from,
+                prev_ctx,
+                prev_ctx_item,
                 play_id,
+                cur_from,
+                cur_ctx,
+                cur_ctx_item,
                 track,
-                next_track_id,
+                upcoming_track_ids,
                 st.generation,
                 api,
                 uid,
@@ -5499,6 +6099,12 @@ impl YMusicCore {
                 || ai_behavior == "skip"
                 || (ai_behavior == "skip_if_not_liked" && !liked);
             if do_skip {
+                {
+                    let mut st = self.state.lock();
+                    if st.generation == generation {
+                        st.audio_started = false;
+                    }
+                }
                 if wave.is_some() {
                     self.clone().maybe_extend_wave(index);
                 }
@@ -5513,8 +6119,283 @@ impl YMusicCore {
             }
         }
 
+        let mut keep_ids: Vec<&str> = Vec::with_capacity(1 + upcoming_track_ids.len());
+        keep_ids.push(track.id.as_str());
+        for id in &upcoming_track_ids {
+            keep_ids.push(id.as_str());
+        }
+        self.prune_stale_prefetches(&keep_ids);
+
         self.send_queue();
         self.persist_session();
+
+        let cover_url = cache::resolve_track_cover_url(&track, 400);
+        let has_cover = !cover_url.is_empty();
+
+        self.send_event(
+            EVENT_NOW_PLAYING,
+            &NowPlayingPayload {
+                has_track: true,
+                id: track.id.clone(),
+                title: track.title.clone(),
+                artists: track.artists.clone(),
+                artist_links: artist_links_for(&track),
+                album: track.album_title.clone(),
+                cover_url: cover_url.clone(),
+                has_cover,
+                duration_ms: track.duration_ms,
+                duration_text: fmt_time(track.duration_ms as f64 / 1000.0),
+                liked,
+                has_artist: track.artist_id.is_some(),
+                has_album: track.album_id.is_some(),
+                is_ai: track.is_ai || crate::slopless::is_track_ai_fast(&track),
+            },
+        );
+
+        self.set_playing(false, true);
+
+        let initial_progress = if duration_secs > 0.0 {
+            (initial_pos / duration_secs).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        self.send_event(
+            EVENT_PLAYBACK_PROGRESS,
+            &PlaybackProgressPayload {
+                position_secs: initial_pos,
+                duration_secs,
+                position_text: fmt_time(initial_pos),
+                duration_text: fmt_time(duration_secs),
+                progress: initial_progress,
+            },
+        );
+
+        // Запускаем загрузку/воспроизведение аудио до сериализации списка и фоновых HTTP-запросов
+        let audio_override = lookup_mod_track_override(&track.id);
+        let has_custom_audio = audio_override.as_ref().is_some_and(|ov| {
+            ov.local_file.is_some() || ov.audio_url.is_some() || ov.audio_track_id.is_some()
+        });
+        let mut missing_api_error = false;
+
+        if let Some(ref ov) = audio_override
+            && let Some(ref local_path) = ov.local_file
+            && let Ok(file) = std::fs::File::open(local_path)
+            && let Ok(meta) = file.metadata()
+        {
+            self.audio.load(
+                generation,
+                SourceData::Cached {
+                    file,
+                    len: meta.len(),
+                    hint: ov.codec.clone(),
+                },
+                track_gain,
+            );
+            self.clone().prefetch_queue_ahead(index);
+        } else if !has_custom_audio && let Some((file, len)) = cache::open_cached_track(&track.id) {
+            self.state.lock().playing_from_cache_gen = Some(generation);
+            self.audio.load(
+                generation,
+                SourceData::Cached {
+                    file,
+                    len,
+                    hint: None,
+                },
+                track_gain,
+            );
+            self.clone().prefetch_queue_ahead(index);
+        } else {
+            let cached_head = if !has_custom_audio {
+                let mut st = self.state.lock();
+                st.prefetched_heads
+                    .remove(&(track.id.clone(), audio_quality.clone()))
+                    .filter(|(_, _, inserted_at)| inserted_at.elapsed() < STREAM_INFO_CACHE_TTL)
+            } else {
+                None
+            };
+
+            if let (Some((head, info, _)), Some(api_ref)) = (cached_head, api.as_ref()) {
+                // Освобождаем канал от незаконченной фоновой предзагрузки этого же трека
+                self.cancel_prefetch_for(&track.id);
+                let refresh_fn = Self::make_refresh_urls_fn(
+                    api_ref.clone(),
+                    track.id.clone(),
+                    audio_quality.clone(),
+                );
+                let reader = cache::stream_track_from_head(
+                    &self.rt_handle,
+                    api_ref.http().clone(),
+                    info.urls,
+                    Some(refresh_fn),
+                    track.id.clone(),
+                    head,
+                );
+                self.audio.load(
+                    generation,
+                    SourceData::Stream {
+                        reader,
+                        hint: Some(info.codec),
+                    },
+                    track_gain,
+                );
+                self.clone().prefetch_queue_ahead(index);
+            } else {
+                // Освобождаем канал от незаконченной фоновой предзагрузки этого же трека
+                self.cancel_prefetch_for(&track.id);
+                self.audio.stop();
+
+                let mut mod_stream_dispatched = false;
+                if let Some(ref ov) = audio_override
+                    && let Some(ref custom_url) = ov.audio_url
+                {
+                    let is_safe_url = custom_url.starts_with("https://")
+                        || custom_url.starts_with("http://127.0.0.1")
+                        || custom_url.starts_with("http://localhost");
+                    if is_safe_url {
+                        mod_stream_dispatched = true;
+                        let http = self.http.clone();
+                        let url_owned = custom_url.clone();
+                        let cache_id = format!("mod-{}", track.id);
+                        let codec_hint = ov.codec.clone();
+                        let title_owned = track.title.clone();
+                        let this = self.clone();
+                        self.rt_handle.spawn(async move {
+                            let res = cache::stream_track(http, url_owned, cache_id).await;
+                            if this.generation() != generation {
+                                return;
+                            }
+                            match res {
+                                Ok(reader) => {
+                                    this.audio.load(
+                                        generation,
+                                        SourceData::Stream {
+                                            reader,
+                                            hint: codec_hint,
+                                        },
+                                        track_gain,
+                                    );
+                                    this.clone().prefetch_queue_ahead(index);
+                                }
+                                Err(e) => {
+                                    {
+                                        let mut st = this.state.lock();
+                                        if st.generation == generation {
+                                            st.audio_started = false;
+                                        }
+                                    }
+                                    this.set_playing(false, false);
+                                    this.error(format!("«{}» (мод): {e:#}", title_owned));
+                                }
+                            }
+                        });
+                    }
+                }
+
+                if !mod_stream_dispatched {
+                    if let Some(api_stream) = api.clone() {
+                        let resolved_stream_id = audio_override
+                            .as_ref()
+                            .and_then(|ov| ov.audio_track_id.clone())
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| track.id.clone());
+                        let stream_cache_id = if resolved_stream_id != track.id {
+                            format!("mod-{}", track.id)
+                        } else {
+                            track.id.clone()
+                        };
+                        let quality_owned = audio_quality.clone();
+                        let title_owned = track.title.clone();
+                        let this = self.clone();
+                        self.rt_handle.spawn(async move {
+                            let res = async {
+                                let info = this
+                                    .resolve_stream_info(
+                                        &api_stream,
+                                        &resolved_stream_id,
+                                        &quality_owned,
+                                    )
+                                    .await?;
+                                if this.generation() != generation {
+                                    anyhow::bail!("cancelled");
+                                }
+                                let refresh_fn = Self::make_refresh_urls_fn(
+                                    api_stream.clone(),
+                                    resolved_stream_id.clone(),
+                                    quality_owned.clone(),
+                                );
+                                let reader = cache::stream_track_resilient(
+                                    api_stream.http().clone(),
+                                    info.urls,
+                                    Some(refresh_fn),
+                                    stream_cache_id,
+                                )
+                                .await?;
+                                Ok::<_, anyhow::Error>((reader, info.codec))
+                            }
+                            .await;
+
+                            if this.generation() != generation {
+                                return;
+                            }
+                            match res {
+                                Ok((reader, codec)) => {
+                                    this.audio.load(
+                                        generation,
+                                        SourceData::Stream {
+                                            reader,
+                                            hint: Some(codec),
+                                        },
+                                        track_gain,
+                                    );
+                                    this.clone().prefetch_queue_ahead(index);
+                                }
+                                Err(e) => {
+                                    {
+                                        let mut st = this.state.lock();
+                                        if st.generation == generation {
+                                            st.audio_started = false;
+                                        }
+                                    }
+                                    this.set_playing(false, false);
+                                    this.error(format!("«{}»: {e:#}", title_owned));
+                                }
+                            }
+                        });
+                    } else {
+                        missing_api_error = true;
+                    }
+                }
+            }
+        }
+
+        let tracks: Vec<TrackItemPayload> = {
+            let st = self.state.lock();
+            st.list
+                .iter()
+                .map(|t| track_payload(t, &st.liked_ids))
+                .collect()
+        };
+
+        self.send_event(
+            EVENT_TRACKS_LOADED,
+            &TracksPayload {
+                tracks,
+                current_index: current_idx,
+            },
+        );
+
+        self.mpris.set_track(
+            MprisMeta {
+                id: track.id.clone(),
+                title: track.title.clone(),
+                artists: track.artists.clone(),
+                duration_us: (track.duration_ms as i64) * 1000,
+                cover_url: Some(cover_url),
+            },
+            MprisStatus::Paused,
+        );
+        self.discord.set_track(&track, MprisStatus::Paused);
+        self.lastfm.set_track(&track);
 
         if let (Some(w), Some(api_fb)) = (wave.clone(), api.clone()) {
             let cur_cid = track.composite_id();
@@ -5549,32 +6430,30 @@ impl YMusicCore {
         }
 
         // Report final play-audio/plays for previous track (including My Wave!) and start event for new track
-        if let Some(api_scrobble) = api.clone() {
+        if let Some(api_scrobble) = api {
             let prev_report = prev_track
                 .filter(|t| t.id != track.id && prev_played >= 5.0 && !prev_play_id.is_empty());
             let cur_track_clone = track.clone();
             let cur_play_id = play_id.clone();
-            let in_wave = wave.is_some();
             self.rt_handle.spawn(async move {
-                let from = if in_wave {
-                    "desktop_win-home-radio-default"
-                } else {
-                    "desktop_win-home-playlist_of_the_day-playlist-default"
-                };
-                let ctx = if in_wave { Some("radio") } else { None };
                 if let Some(prev) = prev_report {
                     let prev_cached = cache::is_track_cached(&prev.id);
+                    let eff_prev_from = if prev_from.is_empty() {
+                        "desktop_win-home-playlist_of_the_day-playlist-default"
+                    } else {
+                        prev_from.as_str()
+                    };
                     api_scrobble
                         .play_audio(
                             uid,
                             &prev,
                             &prev_play_id,
-                            from,
+                            eff_prev_from,
                             prev_cached,
                             prev_played,
                             prev_played,
-                            ctx,
-                            None,
+                            prev_ctx.as_deref(),
+                            prev_ctx_item.as_deref(),
                         )
                         .await;
                 }
@@ -5584,88 +6463,18 @@ impl YMusicCore {
                         uid,
                         &cur_track_clone,
                         &cur_play_id,
-                        from,
+                        &cur_from,
                         cur_cached,
                         0.0,
                         initial_pos,
-                        ctx,
-                        None,
+                        cur_ctx.as_deref(),
+                        cur_ctx_item.as_deref(),
                     )
                     .await;
             });
         }
 
-        let cover_url = cache::resolve_track_cover_url(&track, 400);
-        let has_cover = !cover_url.is_empty();
-
-        self.send_event(
-            EVENT_NOW_PLAYING,
-            &NowPlayingPayload {
-                has_track: true,
-                id: track.id.clone(),
-                title: track.title.clone(),
-                artists: track.artists.clone(),
-                artist_links: artist_links_for(&track),
-                album: track.album_title.clone(),
-                cover_url: cover_url.clone(),
-                has_cover,
-                duration_ms: track.duration_ms,
-                duration_text: fmt_time(track.duration_ms as f64 / 1000.0),
-                liked,
-                has_artist: track.artist_id.is_some(),
-                has_album: track.album_id.is_some(),
-                is_ai: track.is_ai || crate::slopless::is_track_ai_fast(&track),
-            },
-        );
-
-        let tracks: Vec<TrackItemPayload> = {
-            let st = self.state.lock();
-            st.list
-                .iter()
-                .map(|t| track_payload(t, &st.liked_ids))
-                .collect()
-        };
-
-        self.set_playing(false, true);
-
-        let initial_progress = if duration_secs > 0.0 {
-            (initial_pos / duration_secs).clamp(0.0, 1.0) as f32
-        } else {
-            0.0
-        };
-        self.send_event(
-            EVENT_PLAYBACK_PROGRESS,
-            &PlaybackProgressPayload {
-                position_secs: initial_pos,
-                duration_secs,
-                position_text: fmt_time(initial_pos),
-                duration_text: fmt_time(duration_secs),
-                progress: initial_progress,
-            },
-        );
-
-        self.send_event(
-            EVENT_TRACKS_LOADED,
-            &TracksPayload {
-                tracks,
-                current_index: current_idx,
-            },
-        );
-
-        self.mpris.set_track(
-            MprisMeta {
-                id: track.id.clone(),
-                title: track.title.clone(),
-                artists: track.artists.clone(),
-                duration_us: (track.duration_ms as i64) * 1000,
-                cover_url: Some(cover_url),
-            },
-            MprisStatus::Paused,
-        );
-        self.discord.set_track(&track, MprisStatus::Paused);
-        self.lastfm.set_track(&track);
-
-        {
+        if self.state.lock().slopless_enabled {
             let this_ai = self.clone();
             let track_ai = track.clone();
             self.rt_handle.spawn(async move {
@@ -5721,173 +6530,130 @@ impl YMusicCore {
             });
         }
 
-        let audio_override = lookup_mod_track_override(&track.id);
-        let has_custom_audio = audio_override.as_ref().is_some_and(|ov| {
-            ov.local_file.is_some() || ov.audio_url.is_some() || ov.audio_track_id.is_some()
-        });
-
-        // 1. Mod local file audio override (plays directly from disk, works offline)
-        if let Some(ref ov) = audio_override
-            && let Some(ref local_path) = ov.local_file
-            && let Ok(file) = std::fs::File::open(local_path)
-            && let Ok(meta) = file.metadata()
-        {
-            self.audio.load(
-                generation,
-                SourceData::Cached {
-                    file,
-                    len: meta.len(),
-                    hint: ov.codec.clone(),
-                },
-                track_gain,
-            );
-            if let Some(next_id) = next_track_id {
-                self.prefetch(next_id);
-            }
-            return;
-        }
-
-        if !has_custom_audio && let Some((file, len)) = cache::open_cached_track(&track.id) {
-            self.audio.load(
-                generation,
-                SourceData::Cached {
-                    file,
-                    len,
-                    hint: None,
-                },
-                track_gain,
-            );
-            if let Some(next_id) = next_track_id {
-                self.prefetch(next_id);
-            }
-            return;
-        }
-
-        self.audio.stop();
-
-        // 2. Mod direct HTTPS/localhost audio URL override
-        if let Some(ref ov) = audio_override
-            && let Some(ref custom_url) = ov.audio_url
-        {
-            let is_safe_url = custom_url.starts_with("https://")
-                || custom_url.starts_with("http://127.0.0.1")
-                || custom_url.starts_with("http://localhost");
-            if is_safe_url {
-                let http = self.http.clone();
-                let url_owned = custom_url.clone();
-                let cache_id = format!("mod-{}", track.id);
-                let codec_hint = ov.codec.clone();
-                let this = self.clone();
-                self.rt_handle.spawn(async move {
-                    let res = cache::stream_track(http, url_owned, cache_id).await;
-                    if this.generation() != generation {
-                        return;
-                    }
-                    match res {
-                        Ok(reader) => {
-                            this.audio.load(
-                                generation,
-                                SourceData::Stream {
-                                    reader,
-                                    hint: codec_hint,
-                                },
-                                track_gain,
-                            );
-                            if let Some(next_id) = next_track_id {
-                                this.prefetch(next_id);
-                            }
-                        }
-                        Err(e) => {
-                            this.set_playing(false, false);
-                            this.error(format!("«{}» (мод): {e:#}", track.title));
-                        }
-                    }
-                });
-                return;
-            }
-        }
-
-        let Some(api) = api else {
+        if missing_api_error {
             self.state.lock().audio_started = false;
             self.set_playing(false, false);
             self.error("Трек не сохранён на устройстве. Для загрузки нужен вход в аккаунт.");
-            return;
-        };
-
-        let resolved_stream_id = audio_override
-            .as_ref()
-            .and_then(|ov| ov.audio_track_id.clone())
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| track.id.clone());
-        let stream_cache_id = if resolved_stream_id != track.id {
-            format!("mod-{}", track.id)
-        } else {
-            track.id.clone()
-        };
-
-        let this = self.clone();
-        self.rt_handle.spawn(async move {
-            let res = async {
-                let info = api
-                    .track_stream_info(&resolved_stream_id, &audio_quality)
-                    .await?;
-                if this.generation() != generation {
-                    anyhow::bail!("cancelled");
-                }
-                let reader =
-                    cache::stream_track(api.http().clone(), info.url, stream_cache_id).await?;
-                Ok::<_, anyhow::Error>((reader, info.codec))
-            }
-            .await;
-
-            if this.generation() != generation {
-                return;
-            }
-            match res {
-                Ok((reader, codec)) => {
-                    this.audio.load(
-                        generation,
-                        SourceData::Stream {
-                            reader,
-                            hint: Some(codec),
-                        },
-                        track_gain,
-                    );
-                    if let Some(next_id) = next_track_id {
-                        this.prefetch(next_id);
-                    }
-                }
-                Err(e) => {
-                    this.set_playing(false, false);
-                    this.error(format!("«{}»: {e:#}", track.title));
-                }
-            }
-        });
+        }
     }
 
     pub fn prefetch(self: Arc<Self>, track_id: String) {
         if cache::is_track_cached(&track_id) {
             return;
         }
-        let (api, audio_quality) = {
-            let st = self.state.lock();
-            (st.api.clone(), st.audio_quality.clone())
+        let Some(path) = cache::track_path(&track_id) else {
+            return;
         };
-        let Some(api) = api else { return };
-        self.rt_handle.spawn(async move {
-            let Ok(info) = api.track_stream_info(&track_id, &audio_quality).await else {
-                return;
-            };
-            let Some(path) = cache::track_path(&track_id) else {
-                return;
-            };
-            if cache::download_to_file(api.http(), &info.url, &path)
+        let mut st = self.state.lock();
+        if st.in_flight_prefetches.contains_key(&track_id) || st.in_flight_prefetches.len() >= 2 {
+            return;
+        }
+        let Some(api) = st.api.clone() else { return };
+        let audio_quality = st.audio_quality.clone();
+        let this = self.clone();
+        let tid_key = track_id.clone();
+        let join = self.rt_handle.spawn(async move {
+            let ok = match this
+                .resolve_stream_info(&api, &track_id, &audio_quality)
                 .await
-                .is_ok()
             {
+                Ok(info) => {
+                    Self::download_track_with_info(&api, &track_id, &audio_quality, info, &path)
+                        .await
+                        .is_ok()
+                }
+                Err(_) => false,
+            };
+            this.state.lock().in_flight_prefetches.remove(&track_id);
+            if ok {
                 let _ = tokio::task::spawn_blocking(cache::trim_track_cache).await;
             }
         });
+        st.in_flight_prefetches.insert(tid_key, join.abort_handle());
+    }
+
+    pub fn prefetch_head(self: Arc<Self>, track_id: String) {
+        if cache::is_track_cached(&track_id) {
+            return;
+        }
+        let mut st = self.state.lock();
+        let audio_quality = st.audio_quality.clone();
+        let cache_key = (track_id.clone(), audio_quality.clone());
+        if let Some((_, _, inserted_at)) = st.prefetched_heads.get(&cache_key)
+            && inserted_at.elapsed() < STREAM_INFO_CACHE_TTL
+        {
+            return;
+        }
+        st.prefetched_heads.remove(&cache_key);
+        if st.in_flight_head_prefetches.contains_key(&track_id)
+            || st.in_flight_head_prefetches.len() >= MAX_CONCURRENT_HEAD_PREFETCHES
+        {
+            return;
+        }
+        let Some(api) = st.api.clone() else { return };
+        let this = self.clone();
+        let tid_key = track_id.clone();
+        let join = self.rt_handle.spawn(async move {
+            let res = async {
+                let info = this
+                    .resolve_stream_info(&api, &track_id, &audio_quality)
+                    .await?;
+                let refresh = Self::make_refresh_urls_fn(
+                    api.clone(),
+                    track_id.clone(),
+                    audio_quality.clone(),
+                );
+                let head = cache::prefetch_track_head(api.http(), info.urls.clone(), Some(refresh))
+                    .await?;
+                Ok::<_, anyhow::Error>((head, info))
+            }
+            .await;
+
+            let mut st = this.state.lock();
+            st.in_flight_head_prefetches.remove(&track_id);
+            if let Ok((head, info)) = res {
+                let now = std::time::Instant::now();
+                st.prefetched_heads
+                    .retain(|_, (_, _, ts)| now.duration_since(*ts) < STREAM_INFO_CACHE_TTL);
+                while st.prefetched_heads.len() >= HEAD_CACHE_MAX {
+                    if let Some(oldest_key) = st
+                        .prefetched_heads
+                        .iter()
+                        .min_by_key(|(_, (_, _, ts))| *ts)
+                        .map(|(k, _)| k.clone())
+                    {
+                        st.prefetched_heads.remove(&oldest_key);
+                    } else {
+                        break;
+                    }
+                }
+                st.prefetched_heads
+                    .insert((track_id, audio_quality), (head, info, now));
+            }
+        });
+        st.in_flight_head_prefetches
+            .insert(tid_key, join.abort_handle());
+    }
+
+    pub fn prefetch_queue_ahead(self: Arc<Self>, from_index: usize) {
+        let upcoming: Vec<String> = {
+            let st = self.state.lock();
+            if from_index + 1 >= st.queue.len() {
+                return;
+            }
+            st.queue[from_index + 1..]
+                .iter()
+                .filter(|t| t.available)
+                .take(QUEUE_HEAD_PREFETCH_AHEAD)
+                .map(|t| t.id.clone())
+                .collect()
+        };
+        for (offset, tid) in upcoming.into_iter().enumerate() {
+            if offset == 0 {
+                self.clone().prefetch(tid.clone());
+            }
+            self.clone().prefetch_head(tid);
+        }
     }
 
     pub fn maybe_extend_wave(self: Arc<Self>, current_index: usize) {
@@ -5930,6 +6696,7 @@ impl YMusicCore {
                 Err(e) => (None, Err(e)),
             };
             let resume;
+            let mut extend_error = None;
             let mut new_for_view = false;
             let mut wave_cache_update = None;
             let mut fresh_for_ai = Vec::new();
@@ -5953,35 +6720,40 @@ impl YMusicCore {
                     w.session_id = new_sid;
                 }
                 resume = std::mem::take(&mut w.resume_on_load);
-                if let Ok((batch_id, more)) = batch_res {
-                    if !batch_id.is_empty() {
-                        w.batch_id = batch_id;
+                match batch_res {
+                    Ok((batch_id, more)) => {
+                        if !batch_id.is_empty() {
+                            w.batch_id = batch_id;
+                        }
+                        let fresh: Vec<Track> = more
+                            .into_iter()
+                            .filter(|t| !known.contains(&t.id))
+                            .collect();
+                        if !fresh.is_empty() {
+                            fresh_for_ai = fresh.clone();
+                            w.tracks.extend(fresh.iter().cloned());
+                            let key = w.cache_key();
+                            let cached = CachedView {
+                                cover_uri: None,
+                                title: w.title.clone(),
+                                subtitle: "Персональный поток рекомендаций".into(),
+                                cards: Vec::new(),
+                                tracks: w.tracks.clone(),
+                                viewed_artist_id: None,
+                                artist_view: None,
+                            };
+                            views.insert(key.clone(), cached.clone());
+                            wave_cache_update = Some((key, cached));
+                        }
+                        if showing_wave && !fresh.is_empty() {
+                            list.extend(fresh.iter().cloned());
+                            new_for_view = true;
+                        }
+                        queue.extend(fresh);
                     }
-                    let fresh: Vec<Track> = more
-                        .into_iter()
-                        .filter(|t| !known.contains(&t.id))
-                        .collect();
-                    if !fresh.is_empty() {
-                        fresh_for_ai = fresh.clone();
-                        w.tracks.extend(fresh.iter().cloned());
-                        let key = w.cache_key();
-                        let cached = CachedView {
-                            cover_uri: None,
-                            title: w.title.clone(),
-                            subtitle: "Персональный поток рекомендаций".into(),
-                            cards: Vec::new(),
-                            tracks: w.tracks.clone(),
-                            viewed_artist_id: None,
-                            artist_view: None,
-                        };
-                        views.insert(key.clone(), cached.clone());
-                        wave_cache_update = Some((key, cached));
+                    Err(e) => {
+                        extend_error = Some(e);
                     }
-                    if showing_wave && !fresh.is_empty() {
-                        list.extend(fresh.iter().cloned());
-                        new_for_view = true;
-                    }
-                    queue.extend(fresh);
                 }
             }
             if let Some((key, cached)) = wave_cache_update {
@@ -5995,7 +6767,13 @@ impl YMusicCore {
                 this.spawn_ai_verification(fresh_for_ai);
             }
             if resume {
-                this.step(1, false);
+                if let Some(err) = extend_error {
+                    this.state.lock().audio_started = false;
+                    this.set_playing(false, false);
+                    this.error(format!("Моя волна: {err:#}"));
+                } else {
+                    this.step(1, false);
+                }
             }
         });
     }
@@ -6016,6 +6794,7 @@ impl YMusicCore {
                     st.last_seek_time = Some(std::time::Instant::now());
                 }
                 self.set_playing(true, false);
+                self.push_ynison_state(true);
             }
             Event::Position {
                 generation,
@@ -6038,13 +6817,18 @@ impl YMusicCore {
                         && !st.current_play_id.is_empty()
                     {
                         st.play_scrobbled = true;
+                        let from = st.current_play_from.clone();
+                        let ctx = st.current_play_context.clone();
+                        let ctx_item = st.current_play_context_item.clone();
                         current_track(&st).cloned().map(|t| {
                             (
                                 t,
                                 st.api.clone(),
                                 st.uid,
                                 st.current_play_id.clone(),
-                                st.wave.is_some(),
+                                from,
+                                ctx,
+                                ctx_item,
                             )
                         })
                     } else {
@@ -6063,17 +6847,24 @@ impl YMusicCore {
                         }
                     });
                 }
-                if let Some((track, Some(api), uid, play_id, in_wave)) = server_scrobble {
+                if let Some((track, Some(api), uid, play_id, from, ctx, ctx_item)) = server_scrobble {
                     let from_cache = cache::is_track_cached(&track.id);
                     self.rt_handle.spawn(async move {
-                        let from = if in_wave {
-                            "desktop_win-home-radio-default"
-                        } else {
+                        let eff_from = if from.is_empty() {
                             "desktop_win-home-playlist_of_the_day-playlist-default"
+                        } else {
+                            from.as_str()
                         };
-                        let ctx = if in_wave { Some("radio") } else { None };
                         api.play_audio(
-                            uid, &track, &play_id, from, from_cache, secs, secs, ctx, None,
+                            uid,
+                            &track,
+                            &play_id,
+                            eff_from,
+                            from_cache,
+                            secs,
+                            secs,
+                            ctx.as_deref(),
+                            ctx_item.as_deref(),
                         )
                         .await;
                     });
@@ -6111,12 +6902,43 @@ impl YMusicCore {
                 };
                 if state_changed {
                     self.send_playback_state(false);
+                    self.push_ynison_state(!paused);
                 }
                 if ignore_pos {
                     return;
                 }
                 if should_save {
                     self.persist_session();
+                }
+                let hb_payload = if !paused {
+                    let mut st = self.state.lock();
+                    let cur_sec = st.position_secs as u64;
+                    if cur_sec > 0
+                        && cur_sec.is_multiple_of(5)
+                        && cur_sec != st.last_ynison_heartbeat_sec
+                    {
+                        st.last_ynison_heartbeat_sec = cur_sec;
+                        let speed = if st.playback_speed <= 0.0 {
+                            1.0
+                        } else {
+                            st.playback_speed
+                        };
+                        Some((
+                            (st.position_secs * 1000.0).round() as i64,
+                            (st.duration_secs * 1000.0).round() as i64,
+                            paused,
+                            speed,
+                        ))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some((prog_ms, dur_ms, p, spd)) = hb_payload
+                    && !self.ynison_applying_remote.load(Ordering::Relaxed)
+                {
+                    self.ynison.push_heartbeat(prog_ms, dur_ms, p, spd);
                 }
                 let status = if paused {
                     MprisStatus::Paused
@@ -6148,6 +6970,9 @@ impl YMusicCore {
                     let mut st = self.state.lock();
                     let rep = if !st.current_play_id.is_empty() && st.duration_secs >= 5.0 {
                         let play_id = std::mem::take(&mut st.current_play_id);
+                        let from = std::mem::take(&mut st.current_play_from);
+                        let ctx = st.current_play_context.take();
+                        let ctx_item = st.current_play_context_item.take();
                         current_track(&st).cloned().map(|t| {
                             (
                                 t,
@@ -6155,7 +6980,9 @@ impl YMusicCore {
                                 st.uid,
                                 play_id,
                                 st.duration_secs,
-                                st.wave.is_some(),
+                                from,
+                                ctx,
+                                ctx_item,
                             )
                         })
                     } else {
@@ -6163,17 +6990,24 @@ impl YMusicCore {
                     };
                     (st.repeat_mode, st.current, rep)
                 };
-                if let Some((track, Some(api), uid, play_id, dur, in_wave)) = ended_report {
+                if let Some((track, Some(api), uid, play_id, dur, from, ctx, ctx_item)) = ended_report {
                     let from_cache = cache::is_track_cached(&track.id);
                     self.rt_handle.spawn(async move {
-                        let from = if in_wave {
-                            "desktop_win-home-radio-default"
-                        } else {
+                        let eff_from = if from.is_empty() {
                             "desktop_win-home-playlist_of_the_day-playlist-default"
+                        } else {
+                            from.as_str()
                         };
-                        let ctx = if in_wave { Some("radio") } else { None };
                         api.play_audio(
-                            uid, &track, &play_id, from, from_cache, dur, dur, ctx, None,
+                            uid,
+                            &track,
+                            &play_id,
+                            eff_from,
+                            from_cache,
+                            dur,
+                            dur,
+                            ctx.as_deref(),
+                            ctx_item.as_deref(),
                         )
                         .await;
                     });
@@ -6188,10 +7022,38 @@ impl YMusicCore {
                 self.step(1, false);
             }
             Event::Error(g, msg) if g == current || g == 0 => {
+                if g == current && g != 0 {
+                    let retry_from_network = {
+                        let mut st = self.state.lock();
+                        if st.playing_from_cache_gen == Some(g) {
+                            st.playing_from_cache_gen = None;
+                            st.current.and_then(|idx| {
+                                let tid = st.queue.get(idx)?.id.clone();
+                                (!cache::is_offline(&tid) && st.api.is_some())
+                                    .then_some((idx, tid, st.position_secs))
+                            })
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some((idx, tid, pos)) = retry_from_network {
+                        eprintln!(
+                            "[ymusic::core] повреждённый кэш трека {tid} ({msg}), перезагружаю из сети"
+                        );
+                        cache::invalidate_cached_track(&tid);
+                        let resume = (pos > 0.5).then_some(pos);
+                        self.play_index_at(idx, false, resume);
+                        return;
+                    }
+                }
                 self.mpris.set_status(MprisStatus::Stopped, 0.0);
                 self.discord.set_stopped();
                 self.lastfm.set_stopped();
-                self.state.lock().audio_started = false;
+                {
+                    let mut st = self.state.lock();
+                    st.audio_started = false;
+                    st.playing_from_cache_gen = None;
+                }
                 self.set_playing(false, false);
                 self.error(msg);
             }
@@ -6234,6 +7096,7 @@ impl YMusicCore {
             st.repeat_mode
         };
         self.send_playback_state(false);
+        self.push_ynison_state(false);
         self.rt_handle.spawn_blocking(move || {
             config::update_settings(|s| s.repeat_mode = mode);
         });
@@ -6286,6 +7149,7 @@ impl YMusicCore {
         self.send_playback_state(false);
         self.send_queue();
         self.persist_session();
+        self.push_ynison_state(false);
         if let Some(idx) = extend_wave_idx {
             self.clone().maybe_extend_wave(idx);
         }
@@ -6337,6 +7201,7 @@ impl YMusicCore {
                 },
             );
             self.persist_session();
+            self.push_ynison_state(false);
         }
     }
 
@@ -6353,6 +7218,9 @@ impl YMusicCore {
         self.mpris.set_volume(vol);
         self.save_volume(vol);
         self.send_playback_state(false);
+        if !self.ynison_applying_remote.load(Ordering::Relaxed) {
+            self.ynison.push_local_volume(vol);
+        }
     }
 
     pub fn spectrum_levels(&self, out: &mut [f32]) -> usize {
@@ -6487,7 +7355,7 @@ impl YMusicCore {
                     resume_on_load: false,
                 });
             }
-            (st.liked_ids.contains(&track.id), st.wave_selected.clone())
+            (st.liked_ids.contains(&track.id), active_wave_selected(&st))
         };
 
         let cover_url = cache::resolve_track_cover_url(&track, 400);
@@ -6579,6 +7447,296 @@ impl YMusicCore {
             MprisAction::SeekAbsolute(secs) => self.audio.seek(secs),
             MprisAction::SetVolume(v) => self.set_volume(v),
             MprisAction::Quit => {}
+        }
+    }
+
+    pub fn push_ynison_state(&self, intercept: bool) {
+        if self.ynison_applying_remote.load(Ordering::Relaxed) {
+            return;
+        }
+        let snap = {
+            let st = self.state.lock();
+            let tracks = st
+                .queue
+                .iter()
+                .map(|t| LocalTrackMeta {
+                    id: t.id.clone(),
+                    album_id: t.album_id.clone(),
+                    title: t.title.clone(),
+                    cover_uri: t.cover_uri.clone(),
+                })
+                .collect();
+            let speed = if st.playback_speed <= 0.0 {
+                1.0
+            } else {
+                st.playback_speed
+            };
+            LocalPlaybackSnapshot {
+                tracks,
+                current_index: st.current,
+                progress_ms: (st.position_secs * 1000.0).round() as i64,
+                duration_ms: (st.duration_secs * 1000.0).round() as i64,
+                paused: !st.playing,
+                playback_speed: speed,
+                volume: st.volume,
+                repeat_mode: st.repeat_mode,
+                shuffle: st.shuffle,
+                intercept,
+            }
+        };
+        self.ynison.push_local_state(snap);
+    }
+
+    fn apply_remote_paused_track(&self, index: usize, pos_secs: f64) {
+        let (track, liked, cover_url, dur_secs) = {
+            let mut st = self.state.lock();
+            let Some(t) = st.queue.get(index).cloned() else {
+                return;
+            };
+            let dur = t.duration_ms as f64 / 1000.0;
+            let clamped = pos_secs.clamp(0.0, dur.max(0.0));
+            st.current = Some(index);
+            st.generation += 1;
+            st.audio_started = false;
+            st.playing = false;
+            st.duration_secs = dur;
+            st.position_secs = clamped;
+            st.seek_target_secs = clamped;
+            st.resume_at = (clamped > 0.5).then_some(clamped);
+            let liked = st.liked_ids.contains(&t.id);
+            let cover = cache::resolve_track_cover_url(&t, 400);
+            (t, liked, cover, dur)
+        };
+        self.audio.stop();
+        let pos_clamped = pos_secs.clamp(0.0, dur_secs.max(0.0));
+        let progress = if dur_secs > 0.0 {
+            (pos_clamped / dur_secs).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        self.send_event(
+            EVENT_NOW_PLAYING,
+            &NowPlayingPayload {
+                has_track: true,
+                id: track.id.clone(),
+                title: track.title.clone(),
+                artists: track.artists.clone(),
+                artist_links: artist_links_for(&track),
+                album: track.album_title.clone(),
+                cover_url: cover_url.clone(),
+                has_cover: !cover_url.is_empty(),
+                duration_ms: track.duration_ms,
+                duration_text: fmt_time(dur_secs),
+                liked,
+                has_artist: track.artist_id.is_some(),
+                has_album: track.album_id.is_some(),
+                is_ai: track.is_ai || crate::slopless::is_track_ai_fast(&track),
+            },
+        );
+        self.send_event(
+            EVENT_PLAYBACK_PROGRESS,
+            &PlaybackProgressPayload {
+                position_secs: pos_clamped,
+                duration_secs: dur_secs,
+                position_text: fmt_time(pos_clamped),
+                duration_text: fmt_time(dur_secs),
+                progress,
+            },
+        );
+        self.mpris.set_track(
+            MprisMeta {
+                id: track.id.clone(),
+                title: track.title.clone(),
+                artists: track.artists.clone(),
+                duration_us: (track.duration_ms as i64) * 1000,
+                cover_url: Some(cover_url),
+            },
+            MprisStatus::Paused,
+        );
+        self.discord.set_track(&track, MprisStatus::Paused);
+        self.lastfm.set_track(&track);
+        self.send_playback_state(false);
+        self.send_queue();
+    }
+
+    pub fn on_ynison(self: Arc<Self>, action: YnisonAction) {
+        struct RemoteApplyGuard<'a>(&'a AtomicBool);
+        impl Drop for RemoteApplyGuard<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Relaxed);
+            }
+        }
+
+        self.ynison_applying_remote.store(true, Ordering::Relaxed);
+        let _guard = RemoteApplyGuard(&self.ynison_applying_remote);
+
+        match action {
+            YnisonAction::BecameInactive => {
+                let (was_playing, pos) = {
+                    let st = self.state.lock();
+                    (st.playing, st.position_secs)
+                };
+                if was_playing {
+                    self.audio.pause();
+                    self.set_playing(false, false);
+                    self.mpris.set_status(MprisStatus::Paused, pos);
+                    self.discord.set_status(MprisStatus::Paused, pos);
+                    self.lastfm.on_position(pos, true);
+                }
+            }
+            YnisonAction::SetPaused(paused) => {
+                let (playing, started) = {
+                    let st = self.state.lock();
+                    (st.playing, st.audio_started)
+                };
+                if paused {
+                    if playing {
+                        self.audio.pause();
+                        self.set_playing(false, false);
+                        self.persist_session();
+                    }
+                } else if !playing {
+                    if started {
+                        self.audio.play();
+                    } else {
+                        self.clone().play();
+                    }
+                }
+            }
+            YnisonAction::SeekMs(ms) => {
+                let (duration, started) = {
+                    let st = self.state.lock();
+                    (st.duration_secs, st.audio_started)
+                };
+                if duration > 0.0 {
+                    let secs = (ms as f64 / 1000.0).clamp(0.0, duration);
+                    {
+                        let mut st = self.state.lock();
+                        st.position_secs = secs;
+                        st.seek_target_secs = secs;
+                        st.last_seek_time = Some(std::time::Instant::now());
+                        if !started {
+                            st.resume_at = (secs > 0.5).then_some(secs);
+                        }
+                    }
+                    if started {
+                        self.audio.seek(secs);
+                    }
+                    let frac = (secs / duration).clamp(0.0, 1.0) as f32;
+                    self.send_event(
+                        EVENT_PLAYBACK_PROGRESS,
+                        &PlaybackProgressPayload {
+                            position_secs: secs,
+                            duration_secs: duration,
+                            position_text: fmt_time(secs),
+                            duration_text: fmt_time(duration),
+                            progress: frac,
+                        },
+                    );
+                }
+            }
+            YnisonAction::SetVolume(vol) => {
+                self.set_volume(vol);
+            }
+            YnisonAction::SyncQueueAndPlay {
+                track_ids,
+                current_index,
+                progress_ms,
+                paused,
+                repeat_mode,
+                shuffle,
+            } => {
+                let pos_secs = (progress_ms.max(0) as f64) / 1000.0;
+                let (same_queue, cur_idx, was_playing, cur_pos, api) = {
+                    let mut st = self.state.lock();
+                    st.repeat_mode = repeat_mode;
+                    st.shuffle = shuffle;
+                    let same = st.queue.len() == track_ids.len()
+                        && st.queue.iter().zip(&track_ids).all(|(t, raw_id)| {
+                            let bare = raw_id.split(':').next().unwrap_or(raw_id);
+                            t.id == bare
+                        });
+                    (same, st.current, st.playing, st.position_secs, st.api.clone())
+                };
+                if same_queue && current_index < track_ids.len() {
+                    if cur_idx == Some(current_index) {
+                        if (cur_pos - pos_secs).abs() > 2.0 {
+                            let (dur, started) = {
+                                let st = self.state.lock();
+                                (st.duration_secs, st.audio_started)
+                            };
+                            if dur > 0.0 {
+                                let clamped = pos_secs.clamp(0.0, dur);
+                                {
+                                    let mut st = self.state.lock();
+                                    st.position_secs = clamped;
+                                    st.seek_target_secs = clamped;
+                                    st.last_seek_time = Some(std::time::Instant::now());
+                                }
+                                if started {
+                                    self.audio.seek(clamped);
+                                }
+                            }
+                        }
+                        if paused && was_playing {
+                            self.audio.pause();
+                            self.set_playing(false, false);
+                        } else if !paused && !was_playing {
+                            self.clone().play();
+                        } else {
+                            self.send_playback_state(false);
+                        }
+                    } else if paused {
+                        self.apply_remote_paused_track(current_index, pos_secs);
+                    } else {
+                        self.clone()
+                            .play_index_at(current_index, false, (pos_secs > 0.5).then_some(pos_secs));
+                    }
+                    return;
+                }
+
+                if track_ids.is_empty() {
+                    self.audio.stop();
+                    {
+                        let mut st = self.state.lock();
+                        st.queue.clear();
+                        st.current = None;
+                        st.audio_started = false;
+                        st.playing = false;
+                    }
+                    self.send_playback_state(false);
+                    self.send_queue();
+                    return;
+                }
+
+                let Some(api) = api else { return };
+                let this = self.clone();
+                self.rt_handle.spawn(async move {
+                    let Ok(tracks) = api.tracks(&track_ids).await else {
+                        return;
+                    };
+                    if tracks.is_empty() {
+                        return;
+                    }
+                    let idx = current_index.min(tracks.len() - 1);
+                    {
+                        let mut st = this.state.lock();
+                        st.queue = tracks;
+                        st.unshuffled_queue = None;
+                        st.wave = None;
+                        st.repeat_mode = repeat_mode;
+                        st.shuffle = shuffle;
+                    }
+                    this.ynison_applying_remote.store(true, Ordering::Relaxed);
+                    let _async_guard = RemoteApplyGuard(&this.ynison_applying_remote);
+                    if paused {
+                        this.apply_remote_paused_track(idx, pos_secs);
+                    } else {
+                        this.clone()
+                            .play_index_at(idx, false, (pos_secs > 0.5).then_some(pos_secs));
+                    }
+                });
+            }
         }
     }
 }

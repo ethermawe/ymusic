@@ -83,8 +83,14 @@ class AppSettings : public QObject {
     Q_PROPERTY(bool nativeTitleBar READ nativeTitleBar WRITE setNativeTitleBar NOTIFY windowControlsChanged)
     Q_PROPERTY(bool minimizeToTray READ minimizeToTray WRITE setMinimizeToTray NOTIFY minimizeToTrayChanged)
     Q_PROPERTY(bool burstsEnabled READ burstsEnabled WRITE setBurstsEnabled NOTIFY burstsEnabledChanged)
+    Q_PROPERTY(bool snowfallEnabled READ snowfallEnabled WRITE setSnowfallEnabled NOTIFY snowfallEnabledChanged)
     Q_PROPERTY(double volumeStep READ volumeStep WRITE setVolumeStep NOTIFY volumeStepChanged)
     Q_PROPERTY(bool volumeExpandOnHover READ volumeExpandOnHover WRITE setVolumeExpandOnHover NOTIFY volumeExpandOnHoverChanged)
+    Q_PROPERTY(int seekStepSecs READ seekStepSecs WRITE setSeekStepSecs NOTIFY seekStepSecsChanged)
+    Q_PROPERTY(bool autoHidePlayerBar READ autoHidePlayerBar WRITE setAutoHidePlayerBar NOTIFY autoHidePlayerBarChanged)
+    Q_PROPERTY(bool showTrackInTitle READ showTrackInTitle WRITE setShowTrackInTitle NOTIFY showTrackInTitleChanged)
+    Q_PROPERTY(QString startupPage READ startupPage WRITE setStartupPage NOTIFY startupPageChanged)
+    Q_PROPERTY(bool stickersEnabled READ stickersEnabled WRITE setStickersEnabled NOTIFY stickersEnabledChanged)
     Q_PROPERTY(bool autoUpdateEnabled READ autoUpdateEnabled WRITE setAutoUpdateEnabled NOTIFY autoUpdateEnabledChanged)
     Q_PROPERTY(QString lastSeenVersion READ lastSeenVersion WRITE setLastSeenVersion NOTIFY lastSeenVersionChanged)
     Q_PROPERTY(bool modsEnabled READ modsEnabled WRITE setModsEnabled NOTIFY modsSettingsChanged)
@@ -192,8 +198,17 @@ public:
     bool nativeTitleBar() const { return m_store.value("ui/nativeTitleBar", false).toBool(); }
     bool minimizeToTray() const { return m_store.value("ui/minimizeToTray", true).toBool(); }
     bool burstsEnabled() const { return m_store.value("ui/burstsEnabled", true).toBool(); }
+    bool snowfallEnabled() const { return m_store.value("ui/snowfallEnabled", true).toBool(); }
     double volumeStep() const { return std::clamp(m_store.value("ui/volumeStep", 0.05).toDouble(), 0.01, 0.2); }
     bool volumeExpandOnHover() const { return m_store.value("ui/volumeExpandOnHover", true).toBool(); }
+    int seekStepSecs() const { return std::clamp(m_store.value("ui/seekStepSecs", 10).toInt(), 5, 60); }
+    bool autoHidePlayerBar() const { return m_store.value("ui/autoHidePlayerBar", true).toBool(); }
+    bool showTrackInTitle() const { return m_store.value("ui/showTrackInTitle", true).toBool(); }
+    QString startupPage() const {
+        const QString v = m_store.value("ui/startupPage", "home").toString();
+        return (v == "wave" || v == "liked" || v == "playlists") ? v : QStringLiteral("home");
+    }
+    bool stickersEnabled() const { return m_store.value("ui/stickersEnabled", true).toBool(); }
     bool autoUpdateEnabled() const { return m_store.value("app/autoUpdateEnabled", true).toBool(); }
     QString lastSeenVersion() const { return m_store.value("app/lastSeenVersion", "").toString(); }
     bool modsEnabled() const { return m_store.value("mods/enabled", true).toBool(); }
@@ -522,6 +537,12 @@ public:
             emit burstsEnabledChanged();
         }
     }
+    void setSnowfallEnabled(bool value) {
+        if (value != snowfallEnabled()) {
+            save("ui/snowfallEnabled", value);
+            emit snowfallEnabledChanged();
+        }
+    }
     void setVolumeStep(double value) {
         const double clamped = std::clamp(value, 0.01, 0.2);
         if (!qFuzzyCompare(clamped, volumeStep())) {
@@ -533,6 +554,38 @@ public:
         if (value != volumeExpandOnHover()) {
             save("ui/volumeExpandOnHover", value);
             emit volumeExpandOnHoverChanged();
+        }
+    }
+    void setSeekStepSecs(int value) {
+        const int clamped = std::clamp(value, 5, 60);
+        if (clamped != seekStepSecs()) {
+            save("ui/seekStepSecs", clamped);
+            emit seekStepSecsChanged();
+        }
+    }
+    void setAutoHidePlayerBar(bool value) {
+        if (value != autoHidePlayerBar()) {
+            save("ui/autoHidePlayerBar", value);
+            emit autoHidePlayerBarChanged();
+        }
+    }
+    void setShowTrackInTitle(bool value) {
+        if (value != showTrackInTitle()) {
+            save("ui/showTrackInTitle", value);
+            emit showTrackInTitleChanged();
+        }
+    }
+    void setStartupPage(const QString &value) {
+        if (value != "home" && value != "wave" && value != "liked" && value != "playlists") return;
+        if (value != startupPage()) {
+            save("ui/startupPage", value);
+            emit startupPageChanged();
+        }
+    }
+    void setStickersEnabled(bool value) {
+        if (value != stickersEnabled()) {
+            save("ui/stickersEnabled", value);
+            emit stickersEnabledChanged();
         }
     }
     void setAutoUpdateEnabled(bool value) {
@@ -647,8 +700,14 @@ public:
         emit windowControlsChanged();
         emit minimizeToTrayChanged();
         emit burstsEnabledChanged();
+        emit snowfallEnabledChanged();
         emit volumeStepChanged();
         emit volumeExpandOnHoverChanged();
+        emit seekStepSecsChanged();
+        emit autoHidePlayerBarChanged();
+        emit showTrackInTitleChanged();
+        emit startupPageChanged();
+        emit stickersEnabledChanged();
         emit themeChanged();
         emit appearanceChanged();
     }
@@ -676,8 +735,14 @@ signals:
     void windowControlsChanged();
     void minimizeToTrayChanged();
     void burstsEnabledChanged();
+    void snowfallEnabledChanged();
     void volumeStepChanged();
     void volumeExpandOnHoverChanged();
+    void seekStepSecsChanged();
+    void autoHidePlayerBarChanged();
+    void showTrackInTitleChanged();
+    void startupPageChanged();
+    void stickersEnabledChanged();
     void themeChanged();
     void appearanceChanged();
     void autoUpdateEnabledChanged();

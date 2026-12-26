@@ -232,6 +232,7 @@ set(QML_FILES
     qml/components/ShapeButton.qml
     qml/components/ShapeIcon.qml
     qml/components/Snackbar.qml
+    qml/components/SnowfallOverlay.qml
     qml/components/SquiggleRing.qml
     qml/components/Stickers.qml
     qml/components/StyledButton.qml
@@ -268,6 +269,7 @@ set(QML_FILES
     qml/player/QueuePanel.qml
     qml/player/QueueRow.qml
     qml/player/VolumeControl.qml
+    qml/player/YnisonDevicesPopup.qml
     qml/library/ArtworkGlow.qml
     qml/library/CardItem.qml
     qml/library/CollectionHero.qml
@@ -381,6 +383,7 @@ qt_add_shaders(ymusic-qml "ymusic_shaders"
         shaders/ripple.frag
         shaders/rounded_image.frag
         shaders/shape_mask.frag
+        shaders/snowfall.frag
         shaders/soft_shadow.frag
         shaders/soft_shadow.vert
         shaders/spectrum_bars.frag

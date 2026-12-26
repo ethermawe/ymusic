@@ -4,9 +4,25 @@ use std::net::SocketAddr;
 #[cfg(unix)]
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket};
 #[cfg(unix)]
-use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+use parking_lot::Mutex;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+
+#[cfg(unix)]
+const IPV6_CACHE_TTL: Duration = Duration::from_secs(30);
+
+#[cfg(unix)]
+static IPV6_CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+
+/// Сбрасывает кэш проверки маршрутизации после сетевого сбоя или смены интерфейса/VPN.
+pub fn invalidate_network_cache() {
+    #[cfg(unix)]
+    {
+        *IPV6_CACHE.lock() = None;
+    }
+}
 
 /// Резолвер, который не ждёт AAAA-записи на машинах без IPv6.
 ///
@@ -25,14 +41,26 @@ impl Resolve for Resolver {
 }
 
 #[cfg(unix)]
-fn has_ipv6() -> bool {
-    static CACHE: OnceLock<bool> = OnceLock::new();
+fn probe_ipv6() -> bool {
     // connect() у UDP не шлёт пакетов, только проверяет наличие маршрута
-    *CACHE.get_or_init(|| {
-        UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0))
-            .and_then(|s| s.connect((Ipv6Addr::new(0x2001, 0x4860, 0, 0, 0, 0, 0, 0x8888), 53)))
-            .is_ok()
-    })
+    UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0))
+        .and_then(|s| s.connect((Ipv6Addr::new(0x2001, 0x4860, 0, 0, 0, 0, 0, 0x8888), 53)))
+        .is_ok()
+}
+
+#[cfg(unix)]
+fn has_ipv6() -> bool {
+    {
+        let guard = IPV6_CACHE.lock();
+        if let Some((checked_at, val)) = *guard
+            && checked_at.elapsed() < IPV6_CACHE_TTL
+        {
+            return val;
+        }
+    }
+    let val = probe_ipv6();
+    *IPV6_CACHE.lock() = Some((Instant::now(), val));
+    val
 }
 
 #[cfg(unix)]
@@ -42,7 +70,23 @@ fn lookup(host: &str) -> std::io::Result<Vec<SocketAddr>> {
     } else {
         libc::AF_INET
     };
-    let mut addrs = getaddrinfo(host, family)?;
+    let mut addrs = match getaddrinfo(host, family) {
+        Ok(addrs) if !addrs.is_empty() => addrs,
+        Err(first_err) => {
+            invalidate_network_cache();
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            unsafe {
+                libc::res_init();
+            }
+            let retry_family = if has_ipv6() {
+                libc::AF_UNSPEC
+            } else {
+                libc::AF_INET
+            };
+            getaddrinfo(host, retry_family).or(Err(first_err))?
+        }
+        Ok(empty) => empty,
+    };
     // IPv4 первым: он работает почти везде, IPv6 остаётся запасным
     addrs.sort_by_key(|a| a.is_ipv6());
     Ok(addrs)

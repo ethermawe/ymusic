@@ -28,6 +28,27 @@ Dialog {
     spacing: 16
     closePolicy: submitting ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
+    enter: Transition {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Appearance.duration(160); easing.type: Easing.OutCubic }
+        NumberAnimation {
+            property: "scale"
+            from: Appearance.performanceMode || Appearance.reduceMotion ? 1 : 0.92
+            to: 1
+            duration: Appearance.motion(320)
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Appearance.curves.expressiveFastSpatial
+        }
+    }
+    exit: Transition {
+        NumberAnimation { property: "opacity"; to: 0; duration: Appearance.duration(130); easing.type: Easing.InCubic }
+        NumberAnimation {
+            property: "scale"
+            to: Appearance.performanceMode || Appearance.reduceMotion ? 1 : 0.95
+            duration: Appearance.duration(130)
+            easing.type: Easing.InCubic
+        }
+    }
+
     function choose(id, title) {
         trackId = id;
         trackTitle = title;
@@ -50,6 +71,13 @@ Dialog {
         implicitHeight: 42
         horizontalPadding: 18
         opacity: enabled ? 1 : 0.45
+        scale: control.down ? 0.97 : 1.0
+
+        Behavior on scale {
+            enabled: !Appearance.performanceMode
+            NumberAnimation { duration: Appearance.duration(120); easing.type: Easing.OutCubic }
+        }
+
         contentItem: Text {
             text: control.text
             font.family: Appearance.fontFamily
@@ -65,6 +93,8 @@ Dialog {
             color: control.primary
                    ? (control.hovered ? Appearance.colors.primaryHover : Appearance.colors.primary)
                    : (control.hovered ? Appearance.colors.surfaceContainerHighest : Appearance.colors.surfaceContainerLow)
+
+            Behavior on color { ElementMoveFastColor {} }
         }
     }
 
@@ -229,11 +259,14 @@ Dialog {
                             color: entry.chosen ? Appearance.colors.primary : "transparent"
                             border.width: entry.chosen ? 0 : 2
                             border.color: Appearance.colors.outline
+
+                            Behavior on color { ElementMoveFastColor {} }
+
                             Rectangle {
                                 anchors.centerIn: parent
                                 width: 8; height: 8; radius: 4
                                 color: Appearance.colors.onPrimary
-                                visible: entry.chosen
+                                Reveal.shown: entry.chosen
                             }
                         }
                     }

@@ -43,12 +43,15 @@ ApplicationWindow {
     readonly property real activeRightPanelWidth: Math.max(200, Math.min(desiredRightPanelWidth, maxRightPanelWidth))
     readonly property bool rightPanelFits: layoutWidth - sidebar.width - 200 - 32 >= 404
 
-    readonly property bool isModPage: UiState.activeModPageId.length > 0
-    readonly property bool isHome: !isModPage && Backend.page === 0
-    readonly property bool isWavePage: !isModPage && Backend.page === 1
-    readonly property bool isCardsPage: !isModPage && Backend.page >= 3 && Backend.page <= 5
-    readonly property bool isSearchPage: !isModPage && Backend.page === 8
-    readonly property bool isTrackListPage: !isModPage && (Backend.page === 2 || Backend.page === 7
+    property bool settingsOpen: false
+    property bool startupPageApplied: false
+
+    readonly property bool isModPage: !settingsOpen && UiState.activeModPageId.length > 0
+    readonly property bool isHome: !settingsOpen && !isModPage && Backend.page === 0
+    readonly property bool isWavePage: !settingsOpen && !isModPage && Backend.page === 1
+    readonly property bool isCardsPage: !settingsOpen && !isModPage && Backend.page >= 3 && Backend.page <= 5
+    readonly property bool isSearchPage: !settingsOpen && !isModPage && Backend.page === 8
+    readonly property bool isTrackListPage: !settingsOpen && !isModPage && (Backend.page === 2 || Backend.page === 7
         || (!isHome && !isWavePage && !isCardsPage && !isSearchPage))
 
     readonly property bool isMacOS: Qt.platform.os === "osx"
@@ -64,7 +67,7 @@ ApplicationWindow {
     minimumWidth: Math.ceil(500 * zoom)
     minimumHeight: Math.ceil(420 * zoom)
     visible: true
-    title: Backend.hasTrack ? (Backend.nowTitle + " — Yandex Music") : "Yandex Music"
+    title: (Backend.hasTrack && AppSettings.showTrackInTitle) ? (Backend.nowTitle + " — Yandex Music") : "Yandex Music"
     flags: isMacOS ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint)
          : AppSettings.nativeTitleBar ? (Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
          : (Qt.Window | Qt.FramelessWindowHint)
@@ -85,6 +88,9 @@ ApplicationWindow {
         function onShowingQueueChanged() { window.closeCrowdedPanels(); }
         function onToastRequested(message: string) { toast.show(message); }
         function onCreatePlaylistRequested() { createPlaylist.open(); }
+        function onActiveModPageIdChanged() {
+            if (UiState.activeModPageId.length > 0) window.closeSettings();
+        }
         function onSettingsRequested() { window.openSettings(); }
     }
 
@@ -119,12 +125,26 @@ ApplicationWindow {
             window.raise();
             window.requestActivate();
         }
-        const dialog = settingsLoader.item as T.Popup;
-        if (dialog) {
-            dialog.open();
-        } else {
-            settingsLoader.active = true;
-        }
+        topBar.dismissSearch();
+        window.settingsOpen = true;
+    }
+
+    function closeSettings() {
+        if (!window.settingsOpen) return;
+        window.settingsOpen = false;
+        Qt.callLater(() => {
+            if (!window.settingsOpen && ModManager.pendingRestartPrompt) {
+                restartModsDialog.open();
+            }
+        });
+    }
+
+    function applyStartupPage() {
+        if (window.startupPageApplied || !Backend.loggedIn) return;
+        window.startupPageApplied = true;
+        if (AppSettings.startupPage === "wave") Backend.startWave();
+        else if (AppSettings.startupPage === "liked") Backend.loadLikes();
+        else if (AppSettings.startupPage === "playlists") Backend.loadPlaylists();
     }
 
     onClosing: (close) => {
@@ -163,6 +183,7 @@ ApplicationWindow {
         WindowController.attach(window, AppSettings.nativeTitleBar);
         syncOverlayZoom();
         Qt.callLater(window.syncOverlayZoom);
+        Qt.callLater(window.applyStartupPage);
         Qt.callLater(() => {
             const current = Updater.currentVersion;
             if (!current || current.length === 0) return;
@@ -184,6 +205,12 @@ ApplicationWindow {
 
     Connections {
         target: Backend
+        function onLoggedInChanged() {
+            window.applyStartupPage();
+        }
+        function onPageChanged() {
+            window.closeSettings();
+        }
         function onTrackMenuRequested(id, title, available, x, y) {
             trackMenu.prepareFor(id, title, available);
             const s = Math.max(0.01, window.zoom);
@@ -406,8 +433,10 @@ ApplicationWindow {
                 : Math.max(160, Math.min(AppSettings.sidebarWidth, window.maxSidebarWidth))
             resizing: window.sidebarResizing
             toggleVisible: !window.compactWindow
+            settingsSelected: window.settingsOpen
             onToggleCompactRequested: AppSettings.sidebarCollapsed = !AppSettings.sidebarCollapsed
-            onSettingsRequested: window.openSettings()
+            onNavigationRequested: window.closeSettings()
+            onSettingsRequested: window.settingsOpen ? window.closeSettings() : window.openSettings()
         }
 
         Rectangle {
@@ -432,8 +461,11 @@ ApplicationWindow {
                 Column {
                     anchors.centerIn: parent
                     spacing: 14
-                    visible: !Backend.authReady && Backend.page !== 7
-                    LoadingSpinner { anchors.horizontalCenter: parent.horizontalCenter }
+                    Reveal.shown: !Backend.authReady && Backend.page !== 7
+                    LoadingSpinner {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        running: !Backend.authReady && Backend.page !== 7
+                    }
                     StyledText {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: "Восстановление сессии…"
@@ -445,7 +477,7 @@ ApplicationWindow {
                 PageTransition {
                     id: loginPage
                     anchors.fill: parent
-                    shown: Backend.authReady && !Backend.loggedIn && Backend.page !== 7
+                    shown: !window.settingsOpen && Backend.authReady && !Backend.loggedIn && Backend.page !== 7
 
                     Loader {
                         id: loginView
@@ -611,10 +643,10 @@ ApplicationWindow {
                     Column {
                         anchors.centerIn: parent
                         spacing: 12
-                        visible: Backend.cards.count === 0 && Backend.listLoading
+                        Reveal.shown: Backend.cards.count === 0 && Backend.listLoading
                         LoadingSpinner {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            running: visible
+                            running: Backend.cards.count === 0 && Backend.listLoading
                         }
                         StyledText {
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -626,7 +658,7 @@ ApplicationWindow {
                     EmptyState {
                         anchors.centerIn: parent
                         width: Math.min(420, parent.width - 48)
-                        visible: Backend.cards.count === 0 && !Backend.listLoading
+                        Reveal.shown: Backend.cards.count === 0 && !Backend.listLoading
                         symbol: "library_music"
                         title: "Здесь пока пусто"
                         description: "В этом разделе пока нет подборок"
@@ -739,10 +771,10 @@ ApplicationWindow {
                     Column {
                         anchors.centerIn: parent
                         spacing: 14
-                        visible: Backend.tracks.count === 0 && Backend.listLoading
+                        Reveal.shown: Backend.tracks.count === 0 && Backend.listLoading
                         LoadingSpinner {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            running: visible
+                            running: Backend.tracks.count === 0 && Backend.listLoading
                         }
                         StyledText {
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -760,13 +792,31 @@ ApplicationWindow {
                     EmptyState {
                         anchors.centerIn: parent
                         width: Math.min(440, parent.width - 48)
-                        visible: Backend.tracks.count === 0 && !Backend.listLoading
+                        Reveal.shown: Backend.tracks.count === 0 && !Backend.listLoading
                         symbol: Backend.page === 2 ? "favorite" : "music_note"
                         title: Backend.page === 7 ? "Пока ничего не загружено"
                              : (Backend.page === 2 ? "Пока нет любимых треков" : "Нет треков")
                         description: Backend.page === 7 ? "Откройте меню трека или нажмите «Скачать всё» в коллекции"
                                    : (Backend.page === 2 ? "Отмечайте треки сердцем, чтобы найти их здесь"
                                    : "Треки появятся здесь, когда будут доступны")
+                    }
+                }
+
+                // Full-screen in-app Settings View
+                PageTransition {
+                    id: settingsPage
+                    anchors.fill: parent
+                    z: 10
+                    shown: window.settingsOpen
+
+                    Loader {
+                        id: settingsLoader
+                        anchors.fill: parent
+                        active: settingsPage.everShown
+                        sourceComponent: SettingsDialog {
+                            rightHeaderInset: (window.inAppWindowControls && AppSettings.windowControlsOnRight && !inspector.shown) ? 104 : 0
+                            onCloseRequested: window.closeSettings()
+                        }
                     }
                 }
             }
@@ -794,6 +844,7 @@ ApplicationWindow {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
+                visible: !window.settingsOpen
                 window: window
                 backdropSource: pageContent
                 windowControlsOnRight: window.inAppWindowControls && AppSettings.windowControlsOnRight
@@ -935,7 +986,9 @@ ApplicationWindow {
             // Floating Pill Player Bar
             FloatingPlayerBar {
                 id: playerBar
-                readonly property bool scrollHidden: UiState.playerBarHiddenByScroll
+                readonly property bool scrollHidden: AppSettings.autoHidePlayerBar
+                    && !window.settingsOpen
+                    && UiState.playerBarHiddenByScroll
                     && !playerBarHover.hovered
                     && !playerBar.progressExpanded
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -1183,6 +1236,19 @@ ApplicationWindow {
         }
     }
 
+    Loader {
+        id: snowfallLoader
+        anchors.fill: parent
+        z: 140
+        enabled: false
+        active: AppSettings.snowfallEnabled && !Appearance.reduceMotion && !Appearance.performanceMode
+        asynchronous: true
+        sourceComponent: SnowfallOverlay {
+            active: window.onScreen
+            darkSurface: Theme.dark || window.immersiveReveal > 0.1
+        }
+    }
+
     WindowControls {
         id: appWindowControls
         objectName: "appWindowControls"
@@ -1256,24 +1322,6 @@ ApplicationWindow {
             ShapeBurst {}
         }
     }
-    }
-
-    Loader {
-        id: settingsLoader
-        active: false
-        asynchronous: true
-        onLoaded: {
-            const dialog = item as T.Popup;
-            if (dialog) dialog.open();
-        }
-        sourceComponent: SettingsDialog {
-            onClosed: Qt.callLater(() => {
-                const dialog = settingsLoader.item as T.Popup;
-                if (dialog && !dialog.visible && ModManager.pendingRestartPrompt) {
-                    restartModsDialog.open();
-                }
-            })
-        }
     }
 
     StyledDialog {
@@ -1368,22 +1416,33 @@ ApplicationWindow {
     Shortcut {
         sequence: "Ctrl+Alt+Right"
         enabled: Backend.hasTrack && Backend.durationSecs > 0
-        onActivated: Backend.seek(Math.min(1, (Backend.positionSecs + 10) / Backend.durationSecs))
+        onActivated: Backend.seek(Math.min(1, (Backend.positionSecs + AppSettings.seekStepSecs) / Backend.durationSecs))
     }
     Shortcut {
         sequence: "Ctrl+Alt+Left"
         enabled: Backend.hasTrack && Backend.durationSecs > 0
-        onActivated: Backend.seek(Math.max(0, (Backend.positionSecs - 10) / Backend.durationSecs))
+        onActivated: Backend.seek(Math.max(0, (Backend.positionSecs - AppSettings.seekStepSecs) / Backend.durationSecs))
     }
     Shortcut { sequence: "Ctrl+Up"; onActivated: Backend.setVolume(Math.min(1, Backend.volume + AppSettings.volumeStep)) }
     Shortcut { sequence: "Ctrl+Down"; onActivated: Backend.setVolume(Math.max(0, Backend.volume - AppSettings.volumeStep)) }
     Shortcut { sequence: "Ctrl+Alt+M"; onActivated: Backend.toggleMute() }
     Shortcut { sequence: "Ctrl+Alt+S"; enabled: Backend.hasTrack; onActivated: Backend.toggleShuffle() }
     Shortcut { sequence: "Ctrl+Alt+R"; enabled: Backend.hasTrack; onActivated: Backend.toggleRepeat() }
-    Shortcut { sequence: "Ctrl+,"; onActivated: window.openSettings() }
-    Shortcut { sequences: [StandardKey.Back]; enabled: Backend.canGoBack && !UiState.immersiveOpen; onActivated: Backend.goBack() }
-    Shortcut { sequence: "Escape"; enabled: Backend.canGoBack && !UiState.immersiveOpen; onActivated: Backend.goBack() }
-    Shortcut { sequences: [StandardKey.Find, "Ctrl+K"]; enabled: !UiState.immersiveOpen; onActivated: topBar.focusSearch() }
+    Shortcut { sequence: "Ctrl+,"; onActivated: window.settingsOpen ? window.closeSettings() : window.openSettings() }
+    Shortcut { sequence: "Escape"; enabled: window.settingsOpen && !UiState.immersiveOpen; onActivated: window.closeSettings() }
+    Shortcut { sequences: [StandardKey.Back]; enabled: !window.settingsOpen && Backend.canGoBack && !UiState.immersiveOpen; onActivated: Backend.goBack() }
+    Shortcut { sequence: "Escape"; enabled: !window.settingsOpen && Backend.canGoBack && !UiState.immersiveOpen; onActivated: Backend.goBack() }
+    Shortcut {
+        sequences: [StandardKey.Find, "Ctrl+K"]
+        enabled: !UiState.immersiveOpen
+        onActivated: {
+            if (window.settingsOpen && settingsLoader.item) {
+                (settingsLoader.item as SettingsDialog).focusSearch();
+            } else {
+                topBar.focusSearch();
+            }
+        }
+    }
     Shortcut { sequences: ["Ctrl++", "Ctrl+="]; onActivated: window.setZoom(window.zoom + window.zoomStep) }
     Shortcut { sequences: ["Ctrl+-"]; onActivated: window.setZoom(window.zoom - window.zoomStep) }
     Shortcut { sequence: "Ctrl+0"; onActivated: window.setZoom(1.0) }

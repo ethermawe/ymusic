@@ -150,9 +150,10 @@ pub struct CreditItem {
     pub value: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StreamInfo {
     pub url: String,
+    pub urls: Vec<String>,
     pub codec: String,
     pub quality: String,
     pub bitrate: u64,
@@ -294,12 +295,37 @@ pub fn http_client() -> Client {
         .user_agent("ymusic/0.2")
         .dns_resolver(crate::dns::Resolver)
         .http1_only()
-        .pool_idle_timeout(Duration::from_secs(15))
-        .tcp_keepalive(Duration::from_secs(30))
-        .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(30))
+        .pool_idle_timeout(Duration::from_secs(30))
+        .pool_max_idle_per_host(8)
+        .tcp_keepalive(Duration::from_secs(20))
+        .tcp_nodelay(true)
+        .connect_timeout(Duration::from_secs(8))
+        .read_timeout(Duration::from_secs(20))
         .build()
         .expect("failed to build HTTP client")
+}
+
+fn api_retry_delay(attempt: usize, retry_after: Option<Duration>) -> Duration {
+    if let Some(ra) = retry_after {
+        return ra;
+    }
+    #[cfg(test)]
+    {
+        Duration::from_millis(20 * (attempt as u64 + 1))
+    }
+    #[cfg(not(test))]
+    {
+        let base_ms: u64 = match attempt {
+            0 => 250,
+            1 => 600,
+            _ => 1400,
+        };
+        let jitter = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| u64::from(d.subsec_nanos() % 150))
+            .unwrap_or(0);
+        Duration::from_millis(base_ms + jitter)
+    }
 }
 
 #[derive(Clone)]
@@ -317,6 +343,10 @@ impl Api {
         &self.http
     }
 
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
     fn auth(&self, rb: RequestBuilder) -> RequestBuilder {
         rb.header("Authorization", format!("OAuth {}", self.token))
             .header("X-Yandex-Music-Client", CLIENT_HEADER)
@@ -324,7 +354,7 @@ impl Api {
     }
 
     async fn send_with_retry(rb: RequestBuilder) -> Result<(reqwest::StatusCode, String)> {
-        const MAX_ATTEMPTS: usize = 3;
+        const MAX_ATTEMPTS: usize = 4;
         for attempt in 0..MAX_ATTEMPTS {
             let Some(req) = rb.try_clone() else {
                 let resp = rb.send().await.context("нет соединения с сервером")?;
@@ -336,10 +366,18 @@ impl Api {
             match req.send().await {
                 Ok(resp) => {
                     let status = resp.status();
+                    let retry_after = resp
+                        .headers()
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| s.trim().parse::<u64>().ok())
+                        .map(|secs| Duration::from_secs(secs.clamp(1, 10)));
                     match resp.text().await {
                         Ok(text) => {
                             let code = status.as_u16();
-                            let retryable_status = code == 429
+                            let retryable_status = code == 408
+                                || code == 429
+                                || code == 500
                                 || code == 502
                                 || code == 503
                                 || code == 504
@@ -349,25 +387,29 @@ impl Api {
                                     && !text.contains("access-denied")
                                     && !text.contains("unauthorized"));
                             if !is_last && retryable_status {
-                                tokio::time::sleep(Duration::from_millis(
-                                    150 * (attempt as u64 + 1),
-                                ))
-                                .await;
+                                tokio::time::sleep(api_retry_delay(attempt, retry_after)).await;
                                 continue;
                             }
                             return Ok((status, text));
                         }
                         Err(e) if !is_last && is_retryable_reqwest_err(&e) => {
-                            tokio::time::sleep(Duration::from_millis(150 * (attempt as u64 + 1)))
-                                .await;
+                            tokio::time::sleep(api_retry_delay(attempt, None)).await;
                         }
                         Err(e) => return Err(e.into()),
                     }
                 }
                 Err(e) if !is_last && is_retryable_reqwest_err(&e) => {
-                    tokio::time::sleep(Duration::from_millis(150 * (attempt as u64 + 1))).await;
+                    if e.is_connect() {
+                        crate::dns::invalidate_network_cache();
+                    }
+                    tokio::time::sleep(api_retry_delay(attempt, None)).await;
                 }
-                Err(e) => return Err(e).context("нет соединения с сервером"),
+                Err(e) => {
+                    if e.is_connect() {
+                        crate::dns::invalidate_network_cache();
+                    }
+                    return Err(e).context("нет соединения с сервером");
+                }
             }
         }
         unreachable!()
@@ -390,6 +432,28 @@ impl Api {
             bail!("HTTP {}: {msg}", status.as_u16());
         }
         Ok(body.get("result").cloned().unwrap_or(Value::Null))
+    }
+
+    async fn result_or_root(rb: RequestBuilder) -> Result<Value> {
+        let (status, text) = Self::send_with_retry(rb).await?;
+        let body: Value = match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(_) if !status.is_success() => bail!("HTTP {}", status.as_u16()),
+            Err(e) => return Err(e).context("некорректный ответ API"),
+        };
+        if !status.is_success() {
+            let err = &body["error"];
+            let msg = err["message"]
+                .as_str()
+                .or(err["name"].as_str())
+                .or(err.as_str())
+                .unwrap_or("неизвестная ошибка");
+            bail!("HTTP {}: {msg}", status.as_u16());
+        }
+        Ok(match body.get("result") {
+            Some(r) if !r.is_null() => r.clone(),
+            _ => body,
+        })
     }
 
     async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
@@ -493,20 +557,29 @@ impl Api {
         })
     }
 
-    /// Возвращает список `(track_id, composite_id)` лайкнутых треков.
-    pub async fn liked_track_entries(&self, uid: u64) -> Result<Vec<(String, String)>> {
+    /// Возвращает список `(track_id, composite_id)` лайкнутых треков и дату последнего добавления (`ДД.ММ.ГГ`).
+    pub async fn liked_track_entries_with_latest(
+        &self,
+        uid: u64,
+    ) -> Result<(Vec<(String, String)>, Option<String>)> {
         let r = self
             .get(
                 &format!("/users/{uid}/likes/tracks"),
                 &[("if-modified-since-revision", "0")],
             )
             .await?;
-        Ok(r["library"]["tracks"]
+        let mut latest_iso: Option<&str> = None;
+        let entries = r["library"]["tracks"]
             .as_array()
             .map(|items| {
                 items
                     .iter()
                     .filter_map(|t| {
+                        if let Some(ts) = t["timestamp"].as_str() {
+                            if latest_iso.is_none_or(|cur| ts > cur) {
+                                latest_iso = Some(ts);
+                            }
+                        }
                         let id = id_str(&t["id"])?;
                         let full = match id_str(&t["albumId"]) {
                             Some(album) => format!("{id}:{album}"),
@@ -516,7 +589,14 @@ impl Api {
                     })
                     .collect()
             })
-            .unwrap_or_default())
+            .unwrap_or_default();
+        let latest_date = latest_iso.and_then(format_short_date_ddmmyy);
+        Ok((entries, latest_date))
+    }
+
+    /// Возвращает список `(track_id, composite_id)` лайкнутых треков.
+    pub async fn liked_track_entries(&self, uid: u64) -> Result<Vec<(String, String)>> {
+        Ok(self.liked_track_entries_with_latest(uid).await?.0)
     }
 
     pub async fn liked_tracks(&self, uid: u64) -> Result<(HashSet<String>, Vec<Track>)> {
@@ -895,13 +975,19 @@ impl Api {
         Ok(out)
     }
 
-    pub async fn playlist_tracks(&self, owner_uid: u64, kind: u64) -> Result<Vec<Track>> {
+    pub async fn playlist_tracks_with_latest(
+        &self,
+        owner_uid: u64,
+        kind: u64,
+    ) -> Result<(Vec<Track>, Option<String>)> {
         let r = self
             .get(&format!("/users/{owner_uid}/playlists/{kind}"), &[])
             .await?;
+        let modified_iso = r["modified"].as_str();
         let Some(items) = r["tracks"].as_array() else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), modified_iso.and_then(format_short_date_ddmmyy)));
         };
+        let mut latest_iso: Option<&str> = None;
         enum Slot {
             Ready(Track),
             Missing(String),
@@ -909,6 +995,11 @@ impl Api {
         let mut slots = Vec::with_capacity(items.len());
         let mut missing_ids = Vec::new();
         for item in items {
+            if let Some(ts) = item["timestamp"].as_str() {
+                if latest_iso.is_none_or(|cur| ts > cur) {
+                    latest_iso = Some(ts);
+                }
+            }
             if let Some(t) = item.get("track").and_then(parse_track) {
                 slots.push(Slot::Ready(t));
             } else if let Some(t) = parse_track(item) {
@@ -939,7 +1030,12 @@ impl Api {
                 }
             }
         }
-        Ok(parsed)
+        let latest_date = latest_iso.or(modified_iso).and_then(format_short_date_ddmmyy);
+        Ok((parsed, latest_date))
+    }
+
+    pub async fn playlist_tracks(&self, owner_uid: u64, kind: u64) -> Result<Vec<Track>> {
+        Ok(self.playlist_tracks_with_latest(owner_uid, kind).await?.0)
     }
 
     pub async fn delete_playlist(&self, uid: u64, kind: u64) -> Result<()> {
@@ -1115,6 +1211,53 @@ impl Api {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_plays_body(
+        uid: u64,
+        track: &Track,
+        play_id: &str,
+        from: &str,
+        from_cache: bool,
+        total_played_seconds: f64,
+        end_position_seconds: f64,
+        context: Option<&str>,
+        context_item: Option<&str>,
+        now_iso: &str,
+    ) -> Value {
+        let track_len_secs = (track.duration_ms as f64 / 1000.0).round() as u64;
+        let played_val = total_played_seconds.max(0.0);
+        let end_val = end_position_seconds.max(0.0);
+        let ctx_str = context.filter(|s| !s.is_empty()).unwrap_or("various");
+
+        let mut play_obj = json!({
+            "playId": play_id,
+            "trackId": track.id,
+            "from": from,
+            "fromCache": from_cache,
+            "timestamp": now_iso,
+            "clientNow": now_iso,
+            "trackLengthSeconds": track_len_secs,
+            "totalPlayedSeconds": (played_val * 10.0).round() / 10.0,
+            "endPositionSeconds": (end_val * 10.0).round() / 10.0,
+            "context": ctx_str,
+            "restored": false,
+        });
+        if uid > 0 {
+            play_obj["uid"] = json!(uid);
+        }
+        if let Some(alb) = track.album_id.as_deref().filter(|s| !s.is_empty()) {
+            play_obj["albumId"] = json!(alb);
+        }
+        if let Some(item) = context_item.filter(|s| !s.is_empty()) {
+            play_obj["contextItem"] = json!(item);
+            if ctx_str == "playlist" {
+                play_obj["playlistId"] = json!(item);
+            }
+        }
+        json!({ "plays": [play_obj] })
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub async fn play_audio(
         &self,
         uid: u64,
@@ -1128,7 +1271,7 @@ impl Api {
         context_item: Option<&str>,
     ) {
         let now_iso = format_iso8601_utc(SystemTime::now());
-        let track_len_secs = (track.duration_ms / 1000).to_string();
+        let track_len_secs = ((track.duration_ms as f64 / 1000.0).round() as u64).to_string();
         let played_val = total_played_seconds.max(0.0);
         let end_val = end_position_seconds.max(0.0);
         let played_str = format!("{:.1}", played_val);
@@ -1138,7 +1281,7 @@ impl Api {
         let album_id = track.album_id.as_deref().unwrap_or("");
         let fallback_play_id;
         let effective_play_id = if play_id.is_empty() {
-            fallback_play_id = format!("ymusic-{}-{}", uid, random_device_id());
+            fallback_play_id = crate::ynison::new_uuid_v4();
             fallback_play_id.as_str()
         } else {
             play_id
@@ -1166,46 +1309,73 @@ impl Api {
         }
         if let Some(ctx) = context.filter(|s| !s.is_empty()) {
             form.push(("context", ctx));
+            if ctx == "playlist"
+                && let Some(item) = context_item.filter(|s| !s.is_empty())
+            {
+                form.push(("playlist-id", item));
+            }
         }
         if let Some(item) = context_item.filter(|s| !s.is_empty()) {
             form.push(("context-item", item));
         }
 
-        if let Err(e) = self.post_form("/play-audio", &form).await {
-            eprintln!("play-audio error (track {}): {e:#}", track.id);
-        }
-
-        // Also submit to modern /plays JSON endpoint used by official Yandex Music desktop/mobile apps
-        let mut play_obj = json!({
-            "playId": effective_play_id,
-            "trackId": track.id,
-            "from": effective_from,
-            "fromCache": from_cache,
-            "timestamp": now_iso,
-            "trackLengthSeconds": track.duration_ms / 1000,
-            "totalPlayedSeconds": (played_val * 10.0).round() / 10.0,
-            "endPositionSeconds": (end_val * 10.0).round() / 10.0,
-            "restored": false,
-        });
-        if !album_id.is_empty() {
-            play_obj["albumId"] = json!(album_id);
-        }
-        if let Some(ctx) = context.filter(|s| !s.is_empty()) {
-            play_obj["context"] = json!(ctx);
-        }
-        if let Some(item) = context_item.filter(|s| !s.is_empty()) {
-            play_obj["contextItem"] = json!(item);
-        }
-        let body = json!({ "plays": [play_obj] });
-        let rb = self
+        let play_audio_rb = self
             .http
-            .post(format!("{BASE}/plays"))
+            .post(format!("{BASE}/play-audio"))
             .header("Authorization", format!("OAuth {}", self.token))
             .header("X-Yandex-Music-Client", DESKTOP_CLIENT_HEADER)
             .header("Accept-Language", "ru")
-            .json(&body);
-        if let Err(e) = Self::result(rb).await {
-            eprintln!("POST /plays error (track {}): {e:#}", track.id);
+            .form(&form);
+        match Self::send_with_retry(play_audio_rb).await {
+            Ok((status, text)) if !status.is_success() => {
+                eprintln!(
+                    "play-audio HTTP {} (track {}): {}",
+                    status.as_u16(),
+                    track.id,
+                    text
+                );
+            }
+            Err(e) => {
+                eprintln!("play-audio error (track {}): {e:#}", track.id);
+            }
+            Ok(_) => {}
+        }
+
+        if played_val >= 1.0 {
+            let body = Self::build_plays_body(
+                uid,
+                track,
+                effective_play_id,
+                effective_from,
+                from_cache,
+                played_val,
+                end_val,
+                context,
+                context_item,
+                &now_iso,
+            );
+            let rb = self
+                .http
+                .post(format!("{BASE}/plays"))
+                .header("Authorization", format!("OAuth {}", self.token))
+                .header("X-Yandex-Music-Client", DESKTOP_CLIENT_HEADER)
+                .header("Accept-Language", "ru")
+                .query(&[("clientNow", now_iso.as_str())])
+                .json(&body);
+            match Self::send_with_retry(rb).await {
+                Ok((status, text)) if !status.is_success() => {
+                    eprintln!(
+                        "POST /plays HTTP {} (track {}): {}",
+                        status.as_u16(),
+                        track.id,
+                        text
+                    );
+                }
+                Err(e) => {
+                    eprintln!("POST /plays error (track {}): {e:#}", track.id);
+                }
+                Ok(_) => {}
+            }
         }
     }
 
@@ -1489,6 +1659,26 @@ impl Api {
             .await
     }
 
+    /// Возвращает контекстные быстрые пресеты «Моей волны» («Встряхнуть», жанры, настроения, артисты).
+    pub async fn wave_wheel(&self) -> Result<Value> {
+        Self::result_or_root(
+            self.auth(self.http.post(format!("{BASE}/wheel/new")).json(&json!({}))),
+        )
+        .await
+    }
+
+    /// Читает настройки аккаунта Яндекс Музыки (`/account/settings`).
+    pub async fn account_settings(&self) -> Result<Value> {
+        Self::result_or_root(self.auth(self.http.get(format!("{BASE}/account/settings")))).await
+    }
+
+    /// Включает или выключает встроенный фильтр ИИ-музыки («Меньше ИИ») на стороне аккаунта Яндекс Музыки.
+    pub async fn set_ai_content_reduction(&self, enabled: bool) -> Result<bool> {
+        let url = format!("{BASE}/account/settings?aiContentReductionEnabled={enabled}");
+        let r = Self::result_or_root(self.auth(self.http.post(url).json(&json!({})))).await?;
+        Ok(r["aiContentReductionEnabled"].as_bool().unwrap_or(enabled))
+    }
+
     /// Догружает следующую партию треков для активной сессии волны.
     pub async fn rotor_session_tracks(
         &self,
@@ -1577,19 +1767,14 @@ impl Api {
             let di = &r["downloadInfo"];
             let resp_transport = di["transport"].as_str().unwrap_or("raw");
             if resp_transport == "raw" {
-                let url = di["url"].as_str().filter(|s| !s.is_empty()).or_else(|| {
-                    di["urls"]
-                        .as_array()
-                        .and_then(|a| a.first())
-                        .and_then(|v| v.as_str())
-                        .filter(|s| !s.is_empty())
-                });
-                if let Some(url) = url {
+                let urls = extract_download_info_urls(di);
+                if let Some(primary) = urls.first().cloned() {
                     let codec = di["codec"].as_str().unwrap_or("mp3").to_string();
                     let actual_quality = di["quality"].as_str().unwrap_or(quality).to_string();
                     let bitrate = di["bitrate"].as_u64().unwrap_or(320);
                     return Ok(StreamInfo {
-                        url: url.to_string(),
+                        url: primary,
+                        urls,
                         codec,
                         quality: actual_quality,
                         bitrate,
@@ -1598,10 +1783,15 @@ impl Api {
             }
         }
 
-        let (url, bitrate) = self.track_direct_url_legacy(clean_id).await?;
+        let (urls, codec, bitrate) = self.track_direct_urls_legacy(clean_id).await?;
+        let primary = urls
+            .first()
+            .cloned()
+            .ok_or_else(|| anyhow!("нет ссылок для загрузки трека"))?;
         Ok(StreamInfo {
-            url,
-            codec: "mp3".to_string(),
+            url: primary,
+            urls,
+            codec,
             quality: "hq".to_string(),
             bitrate,
         })
@@ -1612,7 +1802,7 @@ impl Api {
         Ok(self.track_stream_info(track_id, "hq").await?.url)
     }
 
-    async fn track_direct_url_legacy(&self, clean_id: &str) -> Result<(String, u64)> {
+    async fn track_direct_urls_legacy(&self, clean_id: &str) -> Result<(Vec<String>, String, u64)> {
         let r = self
             .get(&format!("/tracks/{clean_id}/download-info"), &[])
             .await?;
@@ -1621,26 +1811,30 @@ impl Api {
             .ok_or_else(|| anyhow!("нет вариантов загрузки"))?;
         let bitrate = |i: &&Value| i["bitrateInKbps"].as_u64().unwrap_or(0);
         let mp3 = || infos.iter().filter(|i| i["codec"] == "mp3");
+        let aac = || infos.iter().filter(|i| i["codec"] == "aac");
         let best = mp3()
             .filter(|i| !i["preview"].as_bool().unwrap_or(false))
             .max_by_key(bitrate)
+            .or_else(|| {
+                aac()
+                    .filter(|i| !i["preview"].as_bool().unwrap_or(false))
+                    .max_by_key(bitrate)
+            })
             .or_else(|| mp3().max_by_key(bitrate))
+            .or_else(|| aac().max_by_key(bitrate))
             .ok_or_else(|| anyhow!("трек недоступен для прослушивания"))?;
         let info_url = best["downloadInfoUrl"]
             .as_str()
             .ok_or_else(|| anyhow!("нет downloadInfoUrl"))?;
+        let codec = best["codec"].as_str().unwrap_or("mp3").to_string();
         let br = best["bitrateInKbps"].as_u64().unwrap_or(320);
 
         let (status, xml) = Self::send_with_retry(self.auth(self.http.get(info_url))).await?;
         if !status.is_success() {
             bail!("HTTP {}", status.as_u16());
         }
-        let host = xml_tag(&xml, "host")?;
-        let path = xml_tag(&xml, "path")?;
-        let ts = xml_tag(&xml, "ts")?;
-        let s = xml_tag(&xml, "s")?;
-        let sign = md5::compute(format!("{SIGN_SALT}{}{s}", path.get(1..).unwrap_or("")));
-        Ok((format!("https://{host}/get-mp3/{sign:x}/{ts}{path}"), br))
+        let urls = build_legacy_xml_urls(&xml)?;
+        Ok((urls, codec, br))
     }
 
     /// Загружает синхронизированный (LRC) текст с Яндекса или LRCLIB, либо обычный текст (`format=TEXT`).
@@ -2325,6 +2519,29 @@ fn id_str(v: &Value) -> Option<String> {
     }
 }
 
+fn extract_download_info_urls(di: &Value) -> Vec<String> {
+    let mut urls = Vec::new();
+    let mut push_unique = |raw: &str| {
+        let trimmed = raw.trim();
+        if (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
+            && !urls.iter().any(|u| u == trimmed)
+        {
+            urls.push(trimmed.to_string());
+        }
+    };
+    if let Some(u) = di["url"].as_str() {
+        push_unique(u);
+    }
+    if let Some(arr) = di["urls"].as_array() {
+        for item in arr {
+            if let Some(u) = item.as_str() {
+                push_unique(u);
+            }
+        }
+    }
+    urls
+}
+
 fn xml_tag<'a>(xml: &'a str, tag: &str) -> Result<&'a str> {
     let open = format!("<{tag}>");
     let close = format!("</{tag}>");
@@ -2336,6 +2553,51 @@ fn xml_tag<'a>(xml: &'a str, tag: &str) -> Result<&'a str> {
         .find(&close)
         .ok_or_else(|| anyhow!("в download-info нет </{tag}>"))?;
     Ok(&xml[start..start + end])
+}
+
+fn xml_all_tags<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(open_pos) = rest.find(&open) {
+        let after_open = &rest[open_pos + open.len()..];
+        let Some(close_pos) = after_open.find(&close) else {
+            break;
+        };
+        out.push(&after_open[..close_pos]);
+        rest = &after_open[close_pos + close.len()..];
+    }
+    out
+}
+
+fn build_legacy_xml_urls(xml: &str) -> Result<Vec<String>> {
+    let host = xml_tag(xml, "host")?.trim();
+    let path = xml_tag(xml, "path")?;
+    let ts = xml_tag(xml, "ts")?.trim();
+    let s = xml_tag(xml, "s")?.trim();
+    let sign = md5::compute(format!("{SIGN_SALT}{}{s}", path.get(1..).unwrap_or("")));
+
+    let mut hosts = Vec::new();
+    let mut push_host = |h: &str| {
+        let trimmed = h.trim();
+        if !trimmed.is_empty()
+            && !trimmed.contains('/')
+            && !trimmed.chars().any(char::is_whitespace)
+            && !hosts.iter().any(|x| x == trimmed)
+        {
+            hosts.push(trimmed.to_string());
+        }
+    };
+    push_host(host);
+    for reg in xml_all_tags(xml, "regional-host") {
+        push_host(reg);
+    }
+    anyhow::ensure!(!hosts.is_empty(), "некорректный host в download-info");
+    Ok(hosts
+        .into_iter()
+        .map(|h| format!("https://{h}/get-mp3/{sign:x}/{ts}{path}"))
+        .collect())
 }
 
 fn random_device_id() -> String {
@@ -2357,6 +2619,23 @@ fn random_device_id() -> String {
 
 fn is_retryable_reqwest_err(e: &reqwest::Error) -> bool {
     e.is_connect() || e.is_request() || e.is_body() || e.is_decode() || e.is_timeout()
+}
+
+pub fn format_short_date_ddmmyy(iso: &str) -> Option<String> {
+    let b = iso.as_bytes();
+    if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    if !b[0..4].iter().all(|c| c.is_ascii_digit())
+        || !b[5..7].iter().all(|c| c.is_ascii_digit())
+        || !b[8..10].iter().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let year = &iso[2..4];
+    let month = &iso[5..7];
+    let day = &iso[8..10];
+    Some(format!("{day}.{month}.{year}"))
 }
 
 fn format_iso8601_utc(t: SystemTime) -> String {
@@ -3318,5 +3597,107 @@ mod tests {
         .await;
         let r_bad = client.get(&url_bad_json).send().await.unwrap();
         assert!(r_bad.json::<serde_json::Value>().await.is_err());
+    }
+
+    #[test]
+    fn extracts_deduplicated_cdn_mirrors_and_regional_xml_hosts() {
+        let di = serde_json::json!({
+            "url": "https://s1vla.storage.yandex.net/get-flac/a",
+            "urls": [
+                "https://s1vla.storage.yandex.net/get-flac/a",
+                "https://s2sas.storage.yandex.net/get-flac/a",
+                "https://s3man.storage.yandex.net/get-flac/a",
+                ""
+            ]
+        });
+        let urls = extract_download_info_urls(&di);
+        assert_eq!(
+            urls,
+            vec![
+                "https://s1vla.storage.yandex.net/get-flac/a",
+                "https://s2sas.storage.yandex.net/get-flac/a",
+                "https://s3man.storage.yandex.net/get-flac/a",
+            ]
+        );
+
+        let xml = concat!(
+            "<download-info>",
+            "<host>s10vla.storage.yandex.net</host>",
+            "<path>/abc/track.mp3</path>",
+            "<ts>0005e2a1</ts>",
+            "<region>-1</region>",
+            "<s>deadbeef</s>",
+            "<regional-host>s20sas.storage.yandex.net</regional-host>",
+            "<regional-host>s10vla.storage.yandex.net</regional-host>",
+            "<regional-host>s30man.storage.yandex.net</regional-host>",
+            "</download-info>"
+        );
+        let legacy_urls = build_legacy_xml_urls(xml).unwrap();
+        assert_eq!(legacy_urls.len(), 3);
+        assert!(legacy_urls[0].starts_with("https://s10vla.storage.yandex.net/get-mp3/"));
+        assert!(legacy_urls[1].starts_with("https://s20sas.storage.yandex.net/get-mp3/"));
+        assert!(legacy_urls[2].starts_with("https://s30man.storage.yandex.net/get-mp3/"));
+        assert!(legacy_urls.iter().all(|u| u.ends_with("/0005e2a1/abc/track.mp3")));
+    }
+
+    #[test]
+    fn builds_plays_body_with_uid_client_now_and_playlist_context() {
+        let track = Track {
+            id: "12345".into(),
+            album_id: Some("67890".into()),
+            title: "Track".into(),
+            artists: "Artist".into(),
+            artist_links: Vec::new(),
+            artist_id: None,
+            album_title: "Album".into(),
+            cover_uri: None,
+            duration_ms: 185_400,
+            available: true,
+            has_sync_lyrics: false,
+            has_text_lyrics: false,
+            r128_i: None,
+            r128_tp: None,
+            is_ai: false,
+        };
+        let body = Api::build_plays_body(
+            424242,
+            &track,
+            "11111111-2222-4333-8444-555555555555",
+            "desktop_win-playlist-playlist-default",
+            false,
+            92.34,
+            92.34,
+            Some("playlist"),
+            Some("424242:1005"),
+            "2026-12-04T15:00:00.000Z",
+        );
+        let p = &body["plays"][0];
+        assert_eq!(p["uid"], 424242);
+        assert_eq!(p["playId"], "11111111-2222-4333-8444-555555555555");
+        assert_eq!(p["trackId"], "12345");
+        assert_eq!(p["albumId"], "67890");
+        assert_eq!(p["clientNow"], "2026-12-04T15:00:00.000Z");
+        assert_eq!(p["timestamp"], "2026-12-04T15:00:00.000Z");
+        assert_eq!(p["context"], "playlist");
+        assert_eq!(p["contextItem"], "424242:1005");
+        assert_eq!(p["playlistId"], "424242:1005");
+        assert_eq!(p["trackLengthSeconds"], 185);
+        assert_eq!(p["totalPlayedSeconds"], 92.3);
+        assert_eq!(p["endPositionSeconds"], 92.3);
+        assert_eq!(p["restored"], false);
+    }
+
+    #[test]
+    fn formats_short_date_ddmmyy() {
+        assert_eq!(
+            format_short_date_ddmmyy("2026-01-01T12:34:56+00:00").as_deref(),
+            Some("01.01.26")
+        );
+        assert_eq!(
+            format_short_date_ddmmyy("2025-12-31").as_deref(),
+            Some("31.12.25")
+        );
+        assert_eq!(format_short_date_ddmmyy("invalid"), None);
+        assert_eq!(format_short_date_ddmmyy("2026/01/01"), None);
     }
 }

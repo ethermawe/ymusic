@@ -527,6 +527,7 @@ pub struct UserSettings {
     #[serde(default = "default_ai_music_behavior")]
     pub ai_music_behavior: String,
     #[serde(default)]
+    pub slopless_enabled: bool,
     pub ai_strict_tracks: bool,
     #[serde(default = "default_show_ai_labels")]
     pub show_ai_labels: bool,
@@ -546,6 +547,12 @@ pub struct UserSettings {
     pub lastfm_custom_api_key: Option<String>,
     #[serde(default)]
     pub lastfm_custom_api_secret: Option<String>,
+    #[serde(default = "default_true")]
+    pub ynison_enabled: bool,
+    #[serde(default)]
+    pub ynison_device_id: Option<String>,
+    #[serde(default)]
+    pub ynison_device_name: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -593,6 +600,7 @@ impl Default for UserSettings {
             gapless_enabled: true,
             crossfade_secs: 0.0,
             ai_music_behavior: default_ai_music_behavior(),
+            slopless_enabled: true,
             ai_strict_tracks: false,
             show_ai_labels: default_show_ai_labels(),
             wave_selected: std::collections::HashMap::new(),
@@ -603,6 +611,9 @@ impl Default for UserSettings {
             lastfm_skip_ai: true,
             lastfm_custom_api_key: None,
             lastfm_custom_api_secret: None,
+            ynison_enabled: true,
+            ynison_device_id: None,
+            ynison_device_name: None,
         }
     }
 }

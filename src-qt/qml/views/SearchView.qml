@@ -84,7 +84,12 @@ Flickable {
         Column {
             width: parent.width
             spacing: 10
-            visible: !root.hasQuery && Backend.searchHistory.length > 0 && !Backend.listLoading
+            opacity: (!root.hasQuery && Backend.searchHistory.length > 0 && !Backend.listLoading) ? 1 : 0
+            visible: opacity > 0.01
+
+            Behavior on opacity {
+                NumberAnimation { duration: Appearance.duration(180); easing.type: Easing.OutCubic }
+            }
 
             RowLayout {
                 width: parent.width
@@ -127,23 +132,29 @@ Flickable {
                             anchors.centerIn: parent
                             spacing: 6
 
-                            Row {
+                            Item {
                                 id: chipMain
                                 anchors.verticalCenter: parent.verticalCenter
-                                spacing: 6
+                                implicitWidth: chipMainRow.implicitWidth
+                                implicitHeight: chipMainRow.implicitHeight
 
-                                MaterialSymbol {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "history"
-                                    iconSize: 16
-                                    color: Appearance.colors.onSecondaryContainer
-                                }
-                                StyledText {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: historyChip.modelData
-                                    font.pixelSize: Appearance.fontSize.small
-                                    font.weight: Font.Medium
-                                    color: Appearance.colors.onSecondaryContainer
+                                Row {
+                                    id: chipMainRow
+                                    spacing: 6
+
+                                    MaterialSymbol {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "history"
+                                        iconSize: 16
+                                        color: Appearance.colors.onSecondaryContainer
+                                    }
+                                    StyledText {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: historyChip.modelData
+                                        font.pixelSize: Appearance.fontSize.small
+                                        font.weight: Font.Medium
+                                        color: Appearance.colors.onSecondaryContainer
+                                    }
                                 }
 
                                 MouseArea {
@@ -185,7 +196,7 @@ Flickable {
         Item {
             width: parent.width
             height: 220
-            visible: Backend.listLoading
+            Reveal.shown: Backend.listLoading
 
             Column {
                 anchors.centerIn: parent
@@ -205,7 +216,12 @@ Flickable {
         Column {
             width: parent.width
             spacing: 10
-            visible: root.hasBest
+            opacity: root.hasBest ? 1 : 0
+            visible: opacity > 0.01
+
+            Behavior on opacity {
+                NumberAnimation { duration: Appearance.duration(180); easing.type: Easing.OutCubic }
+            }
 
             StyledText {
                 text: "Лучший результат"
@@ -295,7 +311,12 @@ Flickable {
         Column {
             width: parent.width
             spacing: 8
-            visible: !Backend.listLoading && tracks.count > 0
+            opacity: (!Backend.listLoading && tracks.count > 0) ? 1 : 0
+            visible: opacity > 0.01
+
+            Behavior on opacity {
+                NumberAnimation { duration: Appearance.duration(180); easing.type: Easing.OutCubic }
+            }
 
             StyledText {
                 text: "Треки"
@@ -328,7 +349,12 @@ Flickable {
         Column {
             width: parent.width
             spacing: 10
-            visible: !Backend.listLoading && cards.count > 0
+            opacity: (!Backend.listLoading && cards.count > 0) ? 1 : 0
+            visible: opacity > 0.01
+
+            Behavior on opacity {
+                NumberAnimation { duration: Appearance.duration(180); easing.type: Easing.OutCubic }
+            }
 
             StyledText {
                 text: {

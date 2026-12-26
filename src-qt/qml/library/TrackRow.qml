@@ -380,6 +380,10 @@ T.AbstractButton {
                 iconColor: (root.model?.liked ?? false) ? Appearance.colors.primary : Appearance.colors.onSurfaceVariant
                 opacity: ((root.model?.liked ?? false) || root.hovered) ? 1.0 : 0.0
                 enabled: (root.model?.liked ?? false) || root.hovered
+
+                Behavior on opacity {
+                    NumberAnimation { duration: Appearance.duration(140); easing.type: Easing.OutCubic }
+                }
                 tooltip: (root.model?.liked ?? false) ? "Убрать из Мне нравится" : "Добавить в Мне нравится"
 
                 onClicked: {

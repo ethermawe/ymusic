@@ -29,8 +29,6 @@ Item {
     readonly property bool circular: isArtist
     readonly property string kind: isArtist ? "Исполнитель"
         : (Backend.page === 2 ? "Мне нравится" : (Backend.page === 7 ? "Загружено" : "Коллекция"))
-    readonly property string kindSymbol: isArtist ? "artists"
-        : (Backend.page === 2 ? "favorite" : (Backend.page === 7 ? "download_done" : "queue_music"))
     readonly property string title: isArtist ? Backend.artistName : Backend.listTitle
     readonly property string description: isArtist ? Backend.artistGenres : ""
     readonly property string facts: isArtist ? Backend.artistStats : Backend.listSubtitle
@@ -107,35 +105,6 @@ Item {
         width: Math.max(0, root.width - x - Appearance.sizes.pageMargin)
         spacing: 9
 
-        Rectangle {
-            width: Math.min(parent.width, kindRow.implicitWidth + 20)
-            height: 26
-            radius: height / 2
-            color: Appearance.colors.primaryContainer
-
-            Row {
-                id: kindRow
-                anchors.centerIn: parent
-                spacing: 5
-
-                MaterialSymbol {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.kindSymbol
-                    iconSize: 15
-                    fill: 1
-                    color: Appearance.colors.onPrimaryContainer
-                }
-                StyledText {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.kind.toUpperCase()
-                    font.pixelSize: Appearance.fontSize.smallest
-                    font.weight: Font.Bold
-                    font.letterSpacing: 0.8
-                    color: Appearance.colors.onPrimaryContainer
-                }
-            }
-        }
-
         TitleText {
             width: parent.width
             text: root.title
@@ -156,34 +125,15 @@ Item {
             color: Appearance.colors.onSurfaceVariant
         }
 
-        Flow {
+        StyledText {
             width: parent.width
             visible: root.facts.length > 0
-            spacing: 6
-
-            Repeater {
-                model: root.facts.split("  •  ")
-
-                Rectangle {
-                    id: chip
-                    required property string modelData
-                    visible: modelData.length > 0
-                    width: Math.min(parent.width, factText.implicitWidth + 18)
-                    height: 24
-                    radius: height / 2
-                    color: Appearance.colors.surfaceContainerHigh
-
-                    StyledText {
-                        id: factText
-                        anchors.centerIn: parent
-                        width: Math.max(0, parent.width - 18)
-                        elide: Text.ElideRight
-                        text: chip.modelData
-                        font.pixelSize: Appearance.fontSize.smaller
-                        color: Appearance.colors.onSurfaceVariant
-                    }
-                }
-            }
+            text: root.facts
+            maximumLineCount: 2
+            wrapMode: Text.Wrap
+            elide: Text.ElideRight
+            font.pixelSize: Appearance.fontSize.small
+            color: Appearance.colors.onSurfaceVariant
         }
 
         Flow {

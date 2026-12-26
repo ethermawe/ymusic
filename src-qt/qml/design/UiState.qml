@@ -29,6 +29,7 @@ QtObject {
     property bool showingLyrics: false
     property bool showingQueue: false
     property string activeModPageId: ""
+    property string activeWaveWheelId: ""
     property bool playerBarHiddenByScroll: false
     property real _scrollAccum: 0
 

@@ -333,28 +333,68 @@ fn main() {
     });
 
     let weak_drag = ui.as_weak();
-    let native_drag_active = std::cell::Cell::new(false);
-    ui.on_drag_requested(move |dx, dy| {
-        if dx == 0.0 && dy == 0.0 {
-            native_drag_active.set(os_impl::begin_native_drag());
-            return;
-        }
-        // On Windows, WM_NCLBUTTONDOWN(HTCAPTION) handles the entire drag natively
-        // and consumes WM_LBUTTONUP, so Slint's TouchArea may stay `pressed` afterward.
-        // Never run the manual set_position fallback once native drag took over.
-        if native_drag_active.get() {
-            return;
-        }
-        if let Some(u) = weak_drag.upgrade() {
-            let w = u.window();
-            let scale = w.scale_factor();
-            let pos = w.position();
-            w.set_position(PhysicalPosition::new(
-                pos.x + (dx * scale) as i32,
-                pos.y + (dy * scale) as i32,
-            ));
-        }
-    });
+    let native_drag_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let drag_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    {
+        let drag_pending_end = Arc::clone(&drag_pending);
+        ui.on_drag_ended(move || {
+            drag_pending_end.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+
+    {
+        let native_drag_req = Arc::clone(&native_drag_active);
+        let drag_pending_req = Arc::clone(&drag_pending);
+        ui.on_drag_requested(move |dx, dy| {
+            use std::sync::atomic::Ordering;
+            if dx == 0.0 && dy == 0.0 {
+                if cfg!(windows) {
+                    drag_pending_req.store(true, Ordering::SeqCst);
+                    native_drag_req.store(true, Ordering::SeqCst);
+                    let weak_u = weak_drag.clone();
+                    let native_drag_cb = Arc::clone(&native_drag_req);
+                    let drag_pending_cb = Arc::clone(&drag_pending_req);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if !drag_pending_cb.swap(false, Ordering::SeqCst) {
+                            native_drag_cb.store(false, Ordering::SeqCst);
+                            return;
+                        }
+                        if let Some(u) = weak_u.upgrade() {
+                            u.window()
+                                .dispatch_event(slint::platform::WindowEvent::PointerExited);
+                        }
+                        let started = os_impl::begin_native_drag();
+                        native_drag_cb.store(false, Ordering::SeqCst);
+                        if started {
+                            if let Some(u) = weak_u.upgrade() {
+                                u.window()
+                                    .dispatch_event(slint::platform::WindowEvent::PointerExited);
+                            }
+                        }
+                    });
+                } else {
+                    native_drag_req.store(os_impl::begin_native_drag(), Ordering::SeqCst);
+                }
+                return;
+            }
+            // On Windows, WM_NCLBUTTONDOWN(HTCAPTION) handles the entire drag natively
+            // and consumes WM_LBUTTONUP, so Slint's TouchArea may stay `pressed` afterward.
+            // Never run the manual set_position fallback once native drag took over.
+            if native_drag_req.load(Ordering::SeqCst) {
+                return;
+            }
+            if let Some(u) = weak_drag.upgrade() {
+                let w = u.window();
+                let scale = w.scale_factor();
+                let pos = w.position();
+                w.set_position(PhysicalPosition::new(
+                    pos.x + (dx * scale) as i32,
+                    pos.y + (dy * scale) as i32,
+                ));
+            }
+        });
+    }
 
     let weak_lang = ui.as_weak();
     ui.on_toggle_lang_clicked(move || {

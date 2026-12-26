@@ -95,7 +95,8 @@ Item {
             height: 26
             radius: 13
             width: jumpLabel.implicitWidth + 20
-            visible: list.scrolledAway && UiState.lyricsSynced && UiState.activeLyricIndex >= 0
+            Reveal.shown: list.scrolledAway && UiState.lyricsSynced && UiState.activeLyricIndex >= 0
+            Reveal.scaleFrom: 0.85
             color: jumpMouse.containsMouse ? root.scheme.primary : Qt.alpha(root.scheme.primary, 0.18)
             border.width: 1
             border.color: Qt.alpha(root.scheme.primary, 0.45)
@@ -126,17 +127,28 @@ Item {
     // Intro progress bar shown while playback is before the first synced lyric timestamp
     Rectangle {
         id: introProgressTrack
+        readonly property bool active: !UiState.lyricsLoading && root.hasLyrics && UiState.lyricsSynced
+            && UiState.activeLyricIndex < 0 && UiState.firstLyricTimeSecs > 0
+
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: headerBar.bottom
         anchors.leftMargin: 18
         anchors.rightMargin: 18
         anchors.topMargin: 4
-        height: visible ? 3 : 0
+        height: active ? 3 : 0
+        opacity: active ? 1 : 0
         radius: 1.5
-        visible: !UiState.lyricsLoading && root.hasLyrics && UiState.lyricsSynced
-            && UiState.activeLyricIndex < 0 && UiState.firstLyricTimeSecs > 0
+        visible: height > 0 || opacity > 0.01
         color: Qt.alpha(root.scheme.onSurface, 0.10)
+
+        Behavior on height {
+            enabled: !Appearance.performanceMode
+            ElementMoveFast {}
+        }
+        Behavior on opacity {
+            NumberAnimation { duration: Appearance.duration(180); easing.type: Easing.OutCubic }
+        }
 
         Rectangle {
             anchors.left: parent.left

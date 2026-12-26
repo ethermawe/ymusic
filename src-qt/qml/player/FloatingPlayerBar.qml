@@ -29,6 +29,11 @@ Item {
     implicitHeight: twoRow ? 98 : 66
     opacity: Window.active ? 1 : 0.88
 
+    Behavior on implicitHeight {
+        enabled: !Appearance.performanceMode
+        ElementMoveFast {}
+    }
+
     Behavior on opacity {
         NumberAnimation { duration: Appearance.duration(160); easing.type: Easing.OutCubic }
     }
@@ -265,6 +270,10 @@ Item {
                         weight: 600
                         color: "white"
                         opacity: artHover.hovered && Backend.hasTrack ? 1 : 0
+
+                        Behavior on opacity {
+                            NumberAnimation { duration: Appearance.duration(150); easing.type: Easing.OutCubic }
+                        }
                     }
                 }
 
@@ -588,6 +597,30 @@ Item {
                 onClicked: UiState.toggleQueuePanel()
             }
 
+            IconButton {
+                id: ynisonButton
+                visible: !root.tiny && Backend.ynisonEnabled
+                anchors.verticalCenter: parent.verticalCenter
+                scheme: root.scheme
+                symbol: "devices"
+                size: root.buttonSize
+                iconSize: 20
+                toggled: ynisonPopup.opened || (!Backend.ynisonIsSelfActive && Backend.ynisonActiveDeviceId.length > 0)
+                tooltip: qsTr("Устройства (Ynison)")
+                onClicked: {
+                    if (ynisonPopup.opened) {
+                        ynisonPopup.close()
+                    } else {
+                        ynisonPopup.openNear(ynisonButton, surface)
+                    }
+                }
+            }
+
+            YnisonDevicesPopup {
+                id: ynisonPopup
+                scheme: root.scheme
+            }
+
             ModSlotHost {
                 layoutMode: "row"
                 anchors.verticalCenter: parent.verticalCenter
@@ -622,7 +655,8 @@ Item {
 
     // Two-row seek strip when window is very narrow (< 560px)
     Item {
-        visible: root.twoRow
+        opacity: root.twoRow ? 1 : 0
+        visible: opacity > 0.01
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -630,6 +664,10 @@ Item {
         anchors.rightMargin: 12
         anchors.bottomMargin: 6
         height: 26
+
+        Behavior on opacity {
+            NumberAnimation { duration: Appearance.duration(160); easing.type: Easing.OutCubic }
+        }
 
         StyledText {
             id: posLabel

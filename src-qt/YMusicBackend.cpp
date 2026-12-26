@@ -150,6 +150,8 @@ void YMusicBackend::handleEvent(int eventType, const QString &jsonData) {
             if (obj.contains("download_quality")) m_downloadQuality = obj["download_quality"].toString("mp3");
             if (obj.contains("normalize_volume")) m_normalizeVolume = obj["normalize_volume"].toBool(true);
             if (obj.contains("ai_music_behavior")) m_aiMusicBehavior = obj["ai_music_behavior"].toString("skip_if_not_liked");
+            if (obj.contains("slopless_enabled")) m_sloplessEnabled = obj["slopless_enabled"].toBool(true);
+            if (obj.contains("yandex_ai_reduction")) m_yandexAiReduction = obj["yandex_ai_reduction"].toBool(false);
             if (obj.contains("ai_strict_tracks")) m_aiStrictTracks = obj["ai_strict_tracks"].toBool(false);
             if (obj.contains("show_ai_labels")) m_showAiLabels = obj["show_ai_labels"].toBool(true);
         }
@@ -183,6 +185,7 @@ void YMusicBackend::handleEvent(int eventType, const QString &jsonData) {
             break;
         } else if (type == "batch") m_batch = obj.toVariantMap();
         else if (type == "wave_settings") m_waveSettings = obj.toVariantMap();
+        else if (type == "wave_wheel") m_waveSettings["wheel"] = obj["wheel"].toArray().toVariantList();
         else if (type == "wave_applied") m_waveSettings["selected"] = obj["selected"].toObject().toVariantMap();
         else if (type == "copy_track_link") copyText(obj["url"].toString());
         else if (type == "discord_status") {
@@ -211,6 +214,17 @@ void YMusicBackend::handleEvent(int eventType, const QString &jsonData) {
             if (!authUrl.isEmpty()) {
                 QDesktopServices::openUrl(QUrl(authUrl));
             }
+        } else if (type == "ynison_status") {
+            m_ynisonEnabled = obj["enabled"].toBool(true);
+            m_ynisonConnected = obj["connected"].toBool(false);
+            m_ynisonStatus = obj["text"].toString();
+            m_ynisonIsError = obj["is_error"].toBool(false);
+            m_ynisonDeviceId = obj["device_id"].toString();
+            m_ynisonDeviceName = obj["device_name"].toString(QStringLiteral("ymusic"));
+            m_ynisonActiveDeviceId = obj["active_device_id"].toString();
+            m_ynisonIsSelfActive = obj["is_self_active"].toBool(false);
+            m_ynisonDevices = obj["devices"].toArray().toVariantList();
+            m_ynisonRemoteTrack = obj["remote_track"].toObject().toVariantMap();
         }
         emit featuresChanged();
         emit featureResult(obj.toVariantMap());
@@ -568,4 +582,36 @@ void YMusicBackend::hookResponse(quint64 id, const QString &json) {
     if (!m_core) return;
     const QByteArray utf8 = json.toUtf8();
     ymusic_hook_response(m_core, static_cast<uint64_t>(id), utf8.constData());
+}
+
+void YMusicBackend::setYnisonConfig(bool enabled, const QString &deviceName) {
+    feature({{"action", "set_ynison_config"}, {"enabled", enabled}, {"deviceName", deviceName}});
+}
+
+void YMusicBackend::ynisonSelectDevice(const QString &deviceId) {
+    feature({{"action", "ynison_select_device"}, {"deviceId", deviceId}});
+}
+
+void YMusicBackend::ynisonRemoteToggle() {
+    feature({{"action", "ynison_remote_toggle"}});
+}
+
+void YMusicBackend::ynisonRemoteNext() {
+    feature({{"action", "ynison_remote_next"}});
+}
+
+void YMusicBackend::ynisonRemotePrev() {
+    feature({{"action", "ynison_remote_prev"}});
+}
+
+void YMusicBackend::ynisonRemoteSeek(qint64 positionMs) {
+    feature({{"action", "ynison_remote_seek"}, {"positionMs", positionMs}});
+}
+
+void YMusicBackend::ynisonRemoteVolume(const QString &deviceId, qreal volume) {
+    feature({{"action", "ynison_remote_volume"}, {"deviceId", deviceId}, {"volume", volume}});
+}
+
+void YMusicBackend::ynisonReconnect() {
+    feature({{"action", "ynison_reconnect"}});
 }

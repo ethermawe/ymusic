@@ -32,15 +32,16 @@ Flickable {
     readonly property bool narrow: innerWidth < 680
     readonly property bool wideHero: innerWidth >= 860
     readonly property int heroGap: 16
-    readonly property int leftColumnWidth: wideHero
-        ? Math.round((innerWidth - heroGap) * 0.64)
+    readonly property int heroLeftWidth: wideHero
+        ? Math.round((innerWidth - heroGap) * 0.58)
         : innerWidth
-    readonly property int rightColumnWidth: wideHero
-        ? Math.max(260, innerWidth - heroGap - leftColumnWidth)
+    readonly property int heroRightWidth: wideHero
+        ? Math.max(300, innerWidth - heroGap - heroLeftWidth)
         : innerWidth
 
     // M3 Expressive corner tokens scaled by user roundingScale
     readonly property int heroOuterRadius: Math.max(0, Math.round(32 * AppSettings.roundingScale))
+    readonly property int bentoRadius: Math.max(0, Math.round(24 * AppSettings.roundingScale))
     readonly property int cardOuterRadius: Math.max(0, Math.round(20 * AppSettings.roundingScale))
 
     readonly property var personalCards: Backend.cards.revision >= 0 ? Backend.cards.cardsForSection("personal") : []
@@ -50,19 +51,19 @@ Flickable {
     readonly property var userAlbumCards: Backend.cards.revision >= 0 ? Backend.cards.cardsForSection("user_albums") : []
     readonly property var uncategorizedCards: Backend.cards.revision >= 0 ? Backend.cards.cardsForSection("") : []
 
-    readonly property Segment segPersonal: Segment { text: "Для вас"; symbol: "auto_awesome" }
     readonly property Segment segReleases: Segment { text: "Новые релизы"; symbol: "new_releases" }
     readonly property Segment segNewPlaylists: Segment { text: "Новые плейлисты"; symbol: "library_music" }
     readonly property Segment segAlbums: Segment { text: "Альбомы"; symbol: "album" }
     readonly property Segment segUncategorized: Segment { text: "Коллекция"; symbol: "library_music" }
 
-    property string activeShowcaseKey: "personal"
+    property string activeShowcaseKey: "new_releases"
     property int activeShowcaseTab: 0
     property var showcaseTabs: []
     property list<Segment> showcaseSegments
     readonly property var currentShowcaseTab: (activeShowcaseTab >= 0 && activeShowcaseTab < showcaseTabs.length)
         ? showcaseTabs[activeShowcaseTab] : null
     readonly property var currentShowcaseItems: currentShowcaseTab ? currentShowcaseTab.items : []
+    readonly property bool hasPersonal: personalCards.length > 0
     readonly property bool hasShowcase: showcaseTabs.length > 0
     readonly property bool hasUserPlaylists: userPlaylistCards.length > 0
 
@@ -74,9 +75,6 @@ Flickable {
 
     function rebuildShowcaseTabs() {
         const tabs = [];
-        if (personalCards.length > 0) {
-            tabs.push({ key: "personal", segment: segPersonal, items: personalCards, showsSeeAll: false, seeAllAction: "" });
-        }
         if (newReleaseCards.length > 0) {
             tabs.push({ key: "new_releases", segment: segReleases, items: newReleaseCards, showsSeeAll: false, seeAllAction: "" });
         }
@@ -127,95 +125,118 @@ Flickable {
         }
     }
 
-    component HomeQuickTile: T.AbstractButton {
-        id: quickTile
+    component HomeBentoTile: T.AbstractButton {
+        id: bentoTile
 
         property string title: ""
         property string subtitle: ""
         property string symbol: "music_note"
         property string iconShape: "cookie9"
         property bool keepsShape: false
-        property color badgeColor: Appearance.colors.secondaryContainer
-        property color badgeIconColor: Appearance.colors.onSecondaryContainer
+        property color tileColor: Appearance.colors.secondaryContainer
+        property color contentColor: Appearance.colors.onSecondaryContainer
 
-        implicitHeight: 68
+        readonly property int pressRadius: Math.max(10, Math.round(14 * AppSettings.roundingScale))
+        readonly property int currentRadius: down ? pressRadius : root.bentoRadius
+
+        implicitHeight: 124
         hoverEnabled: true
         focusPolicy: Qt.TabFocus
-        scale: down ? 0.985 : 1.0
-
-        Behavior on scale {
-            enabled: !Appearance.performanceMode
-            NumberAnimation {
-                duration: Appearance.duration(120)
-                easing.type: Easing.OutCubic
-            }
-        }
 
         background: Rectangle {
-            radius: root.cardOuterRadius
-            color: quickTile.hovered
-                ? Appearance.colors.surfaceContainerHighest
-                : Appearance.colors.surfaceContainerHigh
-            border.width: quickTile.visualFocus ? 2 : 0
+            radius: bentoTile.currentRadius
+            color: bentoTile.tileColor
+            border.width: bentoTile.visualFocus ? 2 : 0
             border.color: Appearance.colors.primary
+            clip: true
 
-            Behavior on color { ElementMoveFastColor {} }
+            Behavior on radius {
+                enabled: !Appearance.performanceMode
+                NumberAnimation {
+                    duration: Appearance.motion(220)
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Appearance.curves.expressiveFastSpatial
+                }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: parent.radius
+                color: Qt.alpha(bentoTile.contentColor, bentoTile.hovered ? 0.08 : 0)
+
+                Behavior on color { ElementMoveFastColor {} }
+            }
         }
 
-        contentItem: RowLayout {
+        contentItem: ColumnLayout {
             anchors.fill: parent
-            anchors.leftMargin: 14
+            anchors.leftMargin: 16
             anchors.rightMargin: 16
-            anchors.topMargin: 12
-            anchors.bottomMargin: 12
-            spacing: 14
+            anchors.topMargin: 14
+            anchors.bottomMargin: 14
+            spacing: 6
+            scale: bentoTile.down ? 0.985 : 1.0
 
-            ShapeIcon {
-                Layout.alignment: Qt.AlignVCenter
-                size: 44
-                iconSize: 22
-                shape: quickTile.iconShape
-                keepsShape: quickTile.keepsShape
-                symbol: quickTile.symbol
-                color: quickTile.badgeColor
-                iconColor: quickTile.badgeIconColor
-                hovered: quickTile.hovered
+            Behavior on scale {
+                enabled: !Appearance.performanceMode
+                NumberAnimation {
+                    duration: Appearance.motion(180)
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Appearance.curves.expressiveFastSpatial
+                }
             }
+
+            RowLayout {
+                Layout.fillWidth: true
+
+                ShapeIcon {
+                    size: 36
+                    iconSize: 18
+                    shape: bentoTile.iconShape
+                    keepsShape: bentoTile.keepsShape
+                    symbol: bentoTile.symbol
+                    color: Qt.alpha(bentoTile.contentColor, 0.14)
+                    iconColor: bentoTile.contentColor
+                    hovered: bentoTile.hovered
+                }
+
+                Item { Layout.fillWidth: true }
+
+                MaterialSymbol {
+                    text: "arrow_forward"
+                    iconSize: 18
+                    color: bentoTile.contentColor
+                    opacity: bentoTile.hovered ? 1.0 : 0.55
+
+                    Behavior on opacity {
+                        enabled: !Appearance.performanceMode
+                        NumberAnimation { duration: Appearance.duration(150); easing.type: Easing.OutCubic }
+                    }
+                }
+            }
+
+            Item { Layout.fillHeight: true }
 
             ColumnLayout {
                 Layout.fillWidth: true
-                Layout.alignment: Qt.AlignVCenter
                 spacing: 2
 
                 StyledText {
                     Layout.fillWidth: true
-                    text: quickTile.title
+                    text: bentoTile.title
                     elide: Text.ElideRight
-                    font.pixelSize: 14
+                    font.pixelSize: 15
                     font.weight: Font.DemiBold
-                    color: Appearance.colors.onSurface
+                    color: bentoTile.contentColor
                 }
 
                 StyledText {
                     Layout.fillWidth: true
                     visible: text.length > 0
-                    text: quickTile.subtitle
+                    text: bentoTile.subtitle
                     elide: Text.ElideRight
                     font.pixelSize: 12
-                    color: Appearance.colors.onSurfaceVariant
-                }
-            }
-
-            MaterialSymbol {
-                Layout.alignment: Qt.AlignVCenter
-                text: "chevron_right"
-                iconSize: 18
-                color: Appearance.colors.onSurfaceVariant
-                opacity: quickTile.hovered ? 1.0 : 0.6
-
-                Behavior on opacity {
-                    enabled: !Appearance.performanceMode
-                    NumberAnimation { duration: Appearance.duration(150); easing.type: Easing.OutCubic }
+                    color: Qt.alpha(bentoTile.contentColor, 0.76)
                 }
             }
         }
@@ -225,8 +246,8 @@ Flickable {
         }
     }
 
-    component HomePlaylistTile: T.AbstractButton {
-        id: playlistTile
+    component HomeMixCard: T.AbstractButton {
+        id: mixCard
 
         required property var cardData
         readonly property int effectiveCardIndex: (cardData?.cardIndex !== undefined && cardData?.cardIndex !== null)
@@ -234,29 +255,30 @@ Flickable {
         readonly property url artworkUrl: (cardData?.hasCover ?? false) ? (cardData?.coverUrl ?? "") : ""
         readonly property string title: cardData?.title ?? ""
         readonly property string subtitle: cardData?.subtitle ?? ""
+        readonly property bool isPlaylist: (cardData?.kind ?? "") === "playlist"
         readonly property bool isPinned: cardData?.pinned ?? false
 
-        readonly property int pressRadius: Math.max(8, Math.round(12 * AppSettings.roundingScale))
-        readonly property int currentRadius: down ? pressRadius : root.cardOuterRadius
-        readonly property int artRadius: Math.max(6, root.cardOuterRadius - 8)
+        readonly property int restRadius: Math.max(10, Math.round(22 * AppSettings.roundingScale))
+        readonly property int pressRadius: Math.max(10, Math.round(14 * AppSettings.roundingScale))
+        readonly property int artRadius: Math.max(6, restRadius - 10)
 
-        implicitHeight: 68
+        implicitHeight: 104
         hoverEnabled: true
         focusPolicy: Qt.TabFocus
 
-        onClicked: Backend.openCard(playlistTile.effectiveCardIndex)
+        onClicked: Backend.openCard(mixCard.effectiveCardIndex)
         onReleased: {
             if (hovered) {
-                UiState.launchHero(tileArt, playlistTile.artworkUrl, false);
+                UiState.launchHero(mixArt, mixCard.artworkUrl, false);
             }
         }
 
         background: Rectangle {
-            radius: playlistTile.currentRadius
-            color: playlistTile.hovered
+            radius: mixCard.down ? mixCard.pressRadius : mixCard.restRadius
+            color: mixCard.hovered
                 ? Appearance.colors.surfaceContainerHighest
                 : Appearance.colors.surfaceContainerHigh
-            border.width: playlistTile.visualFocus ? 2 : 0
+            border.width: mixCard.visualFocus ? 2 : 0
             border.color: Appearance.colors.primary
 
             Behavior on radius {
@@ -272,9 +294,9 @@ Flickable {
 
         contentItem: RowLayout {
             anchors.fill: parent
-            anchors.margins: 8
-            spacing: 12
-            scale: playlistTile.down ? 0.985 : 1.0
+            anchors.margins: 10
+            spacing: 14
+            scale: mixCard.down ? 0.985 : 1.0
 
             Behavior on scale {
                 enabled: !Appearance.performanceMode
@@ -286,23 +308,31 @@ Flickable {
             }
 
             Item {
-                Layout.preferredWidth: 52
-                Layout.preferredHeight: 52
+                Layout.preferredWidth: 84
+                Layout.preferredHeight: 84
+
+                SoftShadow {
+                    anchors.fill: parent
+                    radius: mixCard.artRadius
+                    blur: 10
+                    offset: Qt.vector2d(0, 3)
+                    color: Qt.rgba(0, 0, 0, Appearance.colors.dark ? 0.24 : 0.12)
+                }
 
                 ArtworkImage {
-                    id: tileArt
+                    id: mixArt
                     anchors.fill: parent
-                    radius: playlistTile.artRadius
-                    source: playlistTile.artworkUrl
-                    placeholderSymbol: "queue_music"
-                    fallbackKey: playlistTile.title
+                    radius: mixCard.artRadius
+                    source: mixCard.artworkUrl
+                    placeholderSymbol: "auto_awesome"
+                    fallbackKey: mixCard.title
                 }
 
                 Rectangle {
                     anchors.fill: parent
-                    radius: playlistTile.artRadius
+                    radius: mixCard.artRadius
                     color: Qt.rgba(0, 0, 0, 0.38)
-                    opacity: playlistTile.hovered ? 1.0 : 0.0
+                    opacity: mixCard.hovered ? 1.0 : 0.0
 
                     Behavior on opacity {
                         enabled: !Appearance.performanceMode
@@ -311,8 +341,8 @@ Flickable {
 
                     MaterialSymbol {
                         anchors.centerIn: parent
-                        text: "arrow_forward"
-                        iconSize: 18
+                        text: "play_arrow"
+                        iconSize: 24
                         fill: 1
                         color: "white"
                     }
@@ -322,21 +352,23 @@ Flickable {
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
-                spacing: 2
+                spacing: 4
 
                 StyledText {
                     Layout.fillWidth: true
-                    text: playlistTile.title
+                    text: mixCard.title
+                    maximumLineCount: 2
+                    wrapMode: Text.Wrap
                     elide: Text.ElideRight
-                    font.pixelSize: 14
-                    font.weight: Font.Medium
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
                     color: Appearance.colors.onSurface
                 }
 
                 StyledText {
                     Layout.fillWidth: true
                     visible: text.length > 0
-                    text: playlistTile.subtitle
+                    text: mixCard.subtitle
                     elide: Text.ElideRight
                     font.pixelSize: 12
                     color: Appearance.colors.onSurfaceVariant
@@ -344,15 +376,15 @@ Flickable {
             }
 
             IconButton {
-                Layout.alignment: Qt.AlignVCenter
-                visible: playlistTile.hovered || playlistTile.isPinned
+                Layout.alignment: Qt.AlignTop
+                visible: mixCard.isPlaylist && (mixCard.hovered || mixCard.isPinned)
                 variant: IconButton.Standard
                 symbol: "push_pin"
-                toggled: playlistTile.isPinned
+                toggled: mixCard.isPinned
                 size: 32
                 iconSize: 16
-                tooltip: playlistTile.isPinned ? qsTr("Открепить плейлист") : qsTr("Закрепить в сайдбаре")
-                onClicked: Backend.feature({action: "toggle_pin_playlist", card_index: playlistTile.effectiveCardIndex})
+                tooltip: mixCard.isPinned ? qsTr("Открепить плейлист") : qsTr("Закрепить в сайдбаре")
+                onClicked: Backend.feature({action: "toggle_pin_playlist", card_index: mixCard.effectiveCardIndex})
             }
         }
 
@@ -362,15 +394,145 @@ Flickable {
 
         TapHandler {
             acceptedButtons: Qt.RightButton
-            onTapped: tilePinMenu.popup()
+            onTapped: if (mixCard.isPlaylist) mixPinMenu.popup()
         }
 
         StyledMenu {
-            id: tilePinMenu
+            id: mixPinMenu
             StyledMenuItem {
                 symbol: "push_pin"
-                text: playlistTile.isPinned ? qsTr("Открепить из сайдбара") : qsTr("Закрепить в сайдбаре")
-                onTriggered: Backend.feature({action: "toggle_pin_playlist", card_index: playlistTile.effectiveCardIndex})
+                text: mixCard.isPinned ? qsTr("Открепить из сайдбара") : qsTr("Закрепить в сайдбаре")
+                onTriggered: Backend.feature({action: "toggle_pin_playlist", card_index: mixCard.effectiveCardIndex})
+            }
+        }
+    }
+
+    component HomeCardShelf: Item {
+        id: shelfRoot
+
+        property var items: []
+        property real gap: 16
+        property real bleed: 10
+        property real minCardWidth: root.narrow ? 148 : 196
+        property real maxCardWidth: root.narrow ? 196 : 236
+
+        readonly property int itemCount: items ? items.length : 0
+        readonly property int visibleCols: Math.max(2, Math.min(Math.max(2, itemCount), Math.floor((width + gap) / (minCardWidth + gap))))
+        readonly property real cardWidth: Math.min(maxCardWidth, Math.max(132, Math.floor((width - (visibleCols - 1) * gap) / visibleCols)))
+        readonly property bool canScroll: shelfList.contentWidth > shelfList.width + 4
+        readonly property bool atBeginning: shelfList.atXBeginning
+        readonly property bool atEnd: shelfList.atXEnd
+
+        property real maxCardHeight: cardWidth + 56
+
+        implicitHeight: shelfList.height
+        onCardWidthChanged: Qt.callLater(shelfList.updateMaxCardHeight)
+
+        function resetScroll() {
+            shelfScrollAnim.stop();
+            shelfList.contentX = shelfList.originX;
+        }
+
+        function scrollBy(dir) {
+            const step = Math.max(shelfRoot.cardWidth + shelfRoot.gap, Math.floor(shelfRoot.width * 0.75));
+            const minX = shelfList.originX;
+            const maxX = Math.max(minX, minX + shelfList.contentWidth - shelfList.width);
+            const targetX = Math.max(minX, Math.min(maxX, shelfList.contentX + dir * step));
+            if (Appearance.performanceMode) {
+                shelfList.contentX = targetX;
+                return;
+            }
+            shelfScrollAnim.stop();
+            shelfScrollAnim.from = shelfList.contentX;
+            shelfScrollAnim.to = targetX;
+            shelfScrollAnim.start();
+        }
+
+        function playArrive() {
+            if (!Appearance.performanceMode) {
+                shelfArriveAnim.restart();
+            }
+        }
+
+        ParallelAnimation {
+            id: shelfArriveAnim
+
+            NumberAnimation {
+                target: shelfList
+                property: "opacity"
+                from: 0.45
+                to: 1.0
+                duration: Appearance.duration(180)
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: shelfList
+                property: "y"
+                from: (Appearance.performanceMode || Appearance.reduceMotion) ? 0 : 8
+                to: 0
+                duration: Appearance.motion(260)
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Appearance.curves.expressiveFastSpatial
+            }
+        }
+
+        ListView {
+            id: shelfList
+
+            function updateMaxCardHeight() {
+                let m = 0;
+                const kids = contentItem ? contentItem.children : [];
+                for (let i = 0; i < kids.length; ++i) {
+                    const c = kids[i];
+                    const card = (c && c.children && c.children.length > 0) ? c.children[0] : c;
+                    if (card && card.visible && card.implicitHeight > 0) {
+                        m = Math.max(m, card.implicitHeight);
+                    }
+                }
+                if (m > 0 && Math.abs(m - shelfRoot.maxCardHeight) > 0.5) {
+                    shelfRoot.maxCardHeight = m;
+                }
+            }
+
+            x: -shelfRoot.bleed
+            width: shelfRoot.width + shelfRoot.bleed * 2
+            height: Math.ceil(shelfRoot.maxCardHeight) + 24
+            leftMargin: shelfRoot.bleed
+            rightMargin: shelfRoot.bleed
+            orientation: ListView.Horizontal
+            spacing: shelfRoot.gap
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            reuseItems: true
+            model: shelfRoot.items
+
+            onCountChanged: Qt.callLater(updateMaxCardHeight)
+            onModelChanged: Qt.callLater(updateMaxCardHeight)
+            onWidthChanged: Qt.callLater(updateMaxCardHeight)
+
+            NumberAnimation {
+                id: shelfScrollAnim
+                target: shelfList
+                property: "contentX"
+                duration: Appearance.motion(340)
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Appearance.curves.expressiveDefaultSpatial
+            }
+
+            delegate: Item {
+                id: shelfSlot
+                required property var modelData
+                width: shelfRoot.cardWidth
+                height: shelfList.height
+
+                CardItem {
+                    y: 12
+                    width: shelfSlot.width
+                    cardIndex: shelfSlot.modelData.cardIndex
+                    cardData: shelfSlot.modelData
+                    onImplicitHeightChanged: Qt.callLater(shelfList.updateMaxCardHeight)
+                    Component.onCompleted: Qt.callLater(shelfList.updateMaxCardHeight)
+                }
             }
         }
     }
@@ -565,7 +727,7 @@ Flickable {
             slotContext: ({ narrow: root.narrow })
         }
 
-        // Hero Moment: Asymmetric Spotlight + Quick Launch Rail
+        // Band 1: Asymmetric Hero Bento (Spotlight Player + Expressive Wave & Tonal Tiles)
         GridLayout {
             id: heroGrid
             width: parent.width
@@ -573,38 +735,74 @@ Flickable {
             columnSpacing: root.heroGap
             rowSpacing: root.heroGap
 
-            // Left: M3 Expressive Now Playing / Wave Hero Player
+            // Left: M3 Expressive Now Playing Hero Player
             Rectangle {
                 id: spotlightCard
-                readonly property int innerPad: root.narrow ? 16 : 20
-                readonly property int artRadius: Math.max(8, root.heroOuterRadius - innerPad)
+                readonly property int innerPad: root.narrow ? 16 : 22
+                readonly property int artRadius: Math.max(10, root.heroOuterRadius - innerPad)
 
                 Layout.fillWidth: true
-                Layout.preferredWidth: root.leftColumnWidth
+                Layout.preferredWidth: root.heroLeftWidth
                 Layout.fillHeight: root.wideHero
-                implicitHeight: Math.max(root.wideHero ? 244 : 0, spotlightInner.implicitHeight + innerPad * 2)
+                implicitHeight: Math.max(root.wideHero ? 268 : 0, spotlightInner.implicitHeight + innerPad * 2)
                 radius: root.heroOuterRadius
                 color: Appearance.colors.surfaceContainerHigh
                 clip: true
 
                 Image {
                     id: spotlightSource
-                    visible: false
+                    width: 32
+                    height: 32
                     source: AppSettings.coversEnabled && Backend.hasCover ? Backend.nowCover : ""
-                    sourceSize: Qt.size(64, 64)
+                    sourceSize: Qt.size(32, 32)
                     smooth: true
                     asynchronous: true
+                }
+
+                ShaderEffectSource {
+                    id: spotlightTex
+                    width: 32
+                    height: 32
+                    sourceItem: spotlightSource
+                    hideSource: true
+                    visible: false
+                    smooth: true
+                    live: !Appearance.performanceMode && root.visible && spotlightSource.status === Image.Ready
+                }
+
+                // Horizontal blur pass so artwork_backdrop's vertical blur does not leave vertical stripes
+                ShaderEffect {
+                    id: spotlightHoriz
+                    width: 32
+                    height: 32
+                    visible: !Appearance.performanceMode && spotlightSource.status === Image.Ready
+                    property variant source: spotlightTex
+                    property vector2d texelStep: Qt.vector2d(1.0 / 32.0, 0.0)
+                    property real sigma: 4.5
+                    fragmentShader: "qrc:/shaders/backdrop_blur.frag.qsb"
+                }
+
+                ShaderEffectSource {
+                    id: spotlightHorizTex
+                    width: 32
+                    height: 32
+                    sourceItem: spotlightHoriz
+                    hideSource: true
+                    visible: false
+                    smooth: true
+                    textureSize: Qt.size(32, 32)
+                    live: !Appearance.performanceMode && root.visible && spotlightSource.status === Image.Ready
                 }
 
                 // Dynamic ambient artwork tint (M3 Expressive content-based color)
                 ShaderEffect {
                     anchors.fill: parent
-                    property variant source: spotlightSource
+                    property variant source: spotlightHorizTex
                     property size itemSize: Qt.size(width, height)
                     property real radius: spotlightCard.radius
                     fragmentShader: "qrc:/shaders/artwork_backdrop.frag.qsb"
                     visible: !Appearance.performanceMode && spotlightSource.status === Image.Ready
-                    opacity: Appearance.colors.dark ? 0.34 : 0.22
+                    opacity: Appearance.colors.dark ? 0.40 : 0.24
                 }
 
                 // Tonal legibility scrim keeping text contrast crisp across any cover art
@@ -614,8 +812,8 @@ Flickable {
                     visible: !Appearance.performanceMode && spotlightSource.status === Image.Ready
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: Qt.alpha(Appearance.colors.surfaceContainerHigh, 0.25) }
-                        GradientStop { position: 0.45; color: Qt.alpha(Appearance.colors.surfaceContainerHigh, 0.58) }
+                        GradientStop { position: 0.0; color: Qt.alpha(Appearance.colors.surfaceContainerHigh, 0.22) }
+                        GradientStop { position: 0.45; color: Qt.alpha(Appearance.colors.surfaceContainerHigh, 0.56) }
                         GradientStop { position: 1.0; color: Qt.alpha(Appearance.colors.surfaceContainerHigh, 0.80) }
                     }
                 }
@@ -633,7 +831,7 @@ Flickable {
 
                     Item {
                         id: spotlightArtBox
-                        Layout.preferredWidth: root.narrow ? 128 : 188
+                        Layout.preferredWidth: root.narrow ? 128 : 192
                         Layout.preferredHeight: Layout.preferredWidth
                         Layout.alignment: root.narrow ? Qt.AlignLeft : Qt.AlignVCenter
                         scale: spotlightArtTap.pressed && Backend.hasTrack ? 0.97 : 1.0
@@ -641,8 +839,9 @@ Flickable {
                         Behavior on scale {
                             enabled: !Appearance.performanceMode
                             NumberAnimation {
-                                duration: Appearance.duration(120)
-                                easing.type: Easing.OutCubic
+                                duration: Appearance.motion(180)
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Appearance.curves.expressiveFastSpatial
                             }
                         }
 
@@ -703,7 +902,7 @@ Flickable {
 
                         TitleText {
                             Layout.fillWidth: true
-                            text: Backend.hasTrack ? Backend.nowTitle : "Готово к прослушиванию"
+                            text: Backend.hasTrack ? Backend.nowTitle : "Выберите музыку"
                             animateChange: true
                             changeDistanceY: 6
                             font.pixelSize: root.narrow ? 22 : 28
@@ -735,7 +934,7 @@ Flickable {
                         // Built-in M3 Expressive Wavy SeekBar + tabular timings
                         ColumnLayout {
                             Layout.fillWidth: true
-                            Layout.topMargin: 6
+                            Layout.topMargin: 4
                             spacing: 2
                             visible: Backend.hasTrack
 
@@ -773,7 +972,7 @@ Flickable {
                         // M3 Expressive Media Control Group (size & tonal hierarchy)
                         RowLayout {
                             Layout.fillWidth: true
-                            Layout.topMargin: Backend.hasTrack ? 4 : 12
+                            Layout.topMargin: Backend.hasTrack ? 2 : 10
                             spacing: 10
 
                             TransportButton {
@@ -842,100 +1041,264 @@ Flickable {
                 }
             }
 
-            // Right (or below on narrow screens): Quick Launch Tiles
-            GridLayout {
+            // Right: Hero Bento (Expressive "Моя волна" Card + 2 Side-by-Side Tonal Tiles)
+            ColumnLayout {
                 Layout.fillWidth: true
-                Layout.preferredWidth: root.rightColumnWidth
+                Layout.preferredWidth: root.heroRightWidth
                 Layout.fillHeight: root.wideHero
-                columns: root.wideHero ? 1 : (root.narrow ? 1 : 3)
-                columnSpacing: 12
-                rowSpacing: 12
+                spacing: 12
 
-                HomeQuickTile {
+                T.AbstractButton {
+                    id: waveCard
+
+                    readonly property int pressRadius: Math.max(12, Math.round(16 * AppSettings.roundingScale))
+
                     Layout.fillWidth: true
                     Layout.fillHeight: root.wideHero
-                    title: "Моя волна"
-                    subtitle: "Бесконечный поток по вашему вкусу"
-                    symbol: "my_wave"
-                    iconShape: "cookie9"
-                    badgeColor: Appearance.colors.primaryContainer
-                    badgeIconColor: Appearance.colors.onPrimaryContainer
+                    implicitHeight: 144
+                    hoverEnabled: true
+                    focusPolicy: Qt.TabFocus
                     onClicked: Backend.startWave()
+
+                    background: Rectangle {
+                        radius: waveCard.down ? waveCard.pressRadius : root.bentoRadius
+                        color: Appearance.colors.primaryContainer
+                        border.width: waveCard.visualFocus ? 2 : 0
+                        border.color: Appearance.colors.primary
+                        clip: true
+
+                        Behavior on radius {
+                            enabled: !Appearance.performanceMode
+                            NumberAnimation {
+                                duration: Appearance.motion(220)
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Appearance.curves.expressiveFastSpatial
+                            }
+                        }
+
+                        MaterialShape {
+                            width: 156
+                            height: 156
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.rightMargin: -24
+                            anchors.bottomMargin: -32
+                            shape: "cookie9"
+                            color: Qt.alpha(Appearance.colors.onPrimaryContainer, 0.10)
+                            spinRate: (!Appearance.reduceMotion && Backend.playing) ? 0.05 : 0
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: parent.radius
+                            color: Qt.alpha(Appearance.colors.onPrimaryContainer, waveCard.hovered ? 0.06 : 0)
+
+                            Behavior on color { ElementMoveFastColor {} }
+                        }
+                    }
+
+                    contentItem: RowLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        spacing: 16
+                        scale: waveCard.down ? 0.985 : 1.0
+
+                        Behavior on scale {
+                            enabled: !Appearance.performanceMode
+                            NumberAnimation {
+                                duration: Appearance.motion(180)
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Appearance.curves.expressiveFastSpatial
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: 4
+
+                            TitleText {
+                                Layout.fillWidth: true
+                                text: "Моя волна"
+                                font.pixelSize: 22
+                                font.weight: Font.Bold
+                                color: Appearance.colors.onPrimaryContainer
+                            }
+
+                            StyledText {
+                                Layout.fillWidth: true
+                                text: "Бесконечный поток по вашему вкусу"
+                                font.pixelSize: 13
+                                color: Qt.alpha(Appearance.colors.onPrimaryContainer, 0.80)
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 48
+                            Layout.preferredHeight: 48
+                            Layout.alignment: Qt.AlignVCenter
+                            radius: 24
+                            color: Appearance.colors.primary
+                            scale: waveCard.hovered ? 1.06 : 1.0
+
+                            Behavior on scale {
+                                enabled: !Appearance.performanceMode
+                                NumberAnimation {
+                                    duration: Appearance.motion(200)
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: Appearance.curves.expressiveFastSpatial
+                                }
+                            }
+
+                            MaterialSymbol {
+                                anchors.centerIn: parent
+                                text: "my_wave"
+                                iconSize: 24
+                                color: Appearance.colors.onPrimary
+                            }
+                        }
+                    }
+
+                    HoverHandler {
+                        cursorShape: Qt.PointingHandCursor
+                    }
                 }
 
-                HomeQuickTile {
+                RowLayout {
                     Layout.fillWidth: true
-                    Layout.fillHeight: root.wideHero
-                    title: "Мне нравится"
-                    subtitle: "Любимые треки в одном месте"
-                    symbol: "favorite"
-                    iconShape: "heart"
-                    keepsShape: true
-                    badgeColor: Appearance.colors.tertiaryContainer
-                    badgeIconColor: Appearance.colors.onTertiaryContainer
-                    onClicked: Backend.loadLikes()
-                }
+                    spacing: 12
 
-                HomeQuickTile {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: root.wideHero
-                    title: "Чарт"
-                    subtitle: "Популярные треки прямо сейчас"
-                    symbol: "trending_up"
-                    iconShape: "sunny"
-                    badgeColor: Appearance.colors.secondaryContainer
-                    badgeIconColor: Appearance.colors.onSecondaryContainer
-                    onClicked: Backend.feature({action: "open_chart"})
-                }
-            }
-        }
-
-        // 1. User Playlists Compact Grid (M3 Expressive shape-morphing tiles)
-        Column {
-            width: parent.width
-            visible: root.hasUserPlaylists
-            spacing: 16
-
-            SectionHeader {
-                width: parent.width
-                title: "Ваши плейлисты"
-                symbol: "queue_music"
-                iconShape: "clover4"
-                showsSeeAll: true
-                onSeeAll: Backend.loadPlaylists()
-            }
-
-            GridLayout {
-                id: userPlaylistsGrid
-                width: parent.width
-                columns: root.innerWidth >= 1020 ? 4 : (root.innerWidth >= 680 ? 3 : (root.innerWidth >= 420 ? 2 : 1))
-                columnSpacing: 12
-                rowSpacing: 12
-
-                Repeater {
-                    model: root.userPlaylistCards
-                    delegate: HomePlaylistTile {
-                        required property var modelData
-                        cardData: modelData
+                    HomeBentoTile {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        Layout.preferredWidth: Math.floor((userPlaylistsGrid.width - (userPlaylistsGrid.columns - 1) * 12) / userPlaylistsGrid.columns)
+                        Layout.preferredWidth: 1
+                        title: "Мне нравится"
+                        subtitle: "Любимые треки"
+                        symbol: "favorite"
+                        iconShape: "heart"
+                        keepsShape: true
+                        tileColor: Appearance.colors.tertiaryContainer
+                        contentColor: Appearance.colors.onTertiaryContainer
+                        onClicked: Backend.loadLikes()
+                    }
+
+                    HomeBentoTile {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: 1
+                        title: "Чарт"
+                        subtitle: "Популярное сейчас"
+                        symbol: "trending_up"
+                        iconShape: "sunny"
+                        tileColor: Appearance.colors.secondaryContainer
+                        contentColor: Appearance.colors.onSecondaryContainer
+                        onClicked: Backend.feature({action: "open_chart"})
                     }
                 }
             }
         }
 
-        // 2. Full-Width Single-Row Tabbed Showcase Carousel
+        // Band 2: Editorial Personal Mix Cards ("Собрано для вас")
         Column {
             width: parent.width
-            visible: root.hasShowcase
+            visible: root.hasPersonal
             spacing: 14
 
             SectionHeader {
                 width: parent.width
-                title: "Подборки и новинки"
+                title: "Собрано для вас"
                 symbol: "auto_awesome"
                 iconShape: "sunny"
+            }
+
+            GridLayout {
+                id: personalGrid
+                width: parent.width
+                columns: Math.max(1, Math.min(root.personalCards.length, root.innerWidth >= 1040 ? 4 : (root.innerWidth >= 600 ? 2 : 1)))
+                columnSpacing: 12
+                rowSpacing: 12
+
+                Repeater {
+                    model: root.personalCards
+                    delegate: HomeMixCard {
+                        required property var modelData
+                        cardData: modelData
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: Math.floor((personalGrid.width - (personalGrid.columns - 1) * 12) / personalGrid.columns)
+                    }
+                }
+            }
+        }
+
+        // Band 3: User Playlists Expressive Card Shelf
+        Column {
+            width: parent.width
+            visible: root.hasUserPlaylists
+            spacing: 6
+
+            RowLayout {
+                width: parent.width
+                spacing: 8
+
+                SectionHeader {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    title: "Ваши плейлисты"
+                    symbol: "queue_music"
+                    iconShape: "clover4"
+                    showsSeeAll: true
+                    onSeeAll: Backend.loadPlaylists()
+                }
+
+                Row {
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 6
+                    visible: playlistsShelf.canScroll
+
+                    IconButton {
+                        variant: IconButton.Tonal
+                        size: 34
+                        iconSize: 18
+                        symbol: "chevron_left"
+                        enabled: !playlistsShelf.atBeginning
+                        tooltip: "Назад"
+                        onClicked: playlistsShelf.scrollBy(-1)
+                    }
+
+                    IconButton {
+                        variant: IconButton.Tonal
+                        size: 34
+                        iconSize: 18
+                        symbol: "chevron_right"
+                        enabled: !playlistsShelf.atEnd
+                        tooltip: "Вперёд"
+                        onClicked: playlistsShelf.scrollBy(1)
+                    }
+                }
+            }
+
+            HomeCardShelf {
+                id: playlistsShelf
+                width: parent.width
+                items: root.userPlaylistCards
+            }
+        }
+
+        // Band 4: Full-Width Single-Row Tabbed Releases & Albums Carousel
+        Column {
+            width: parent.width
+            visible: root.hasShowcase
+            spacing: 10
+
+            SectionHeader {
+                width: parent.width
+                title: "Новинки и альбомы"
+                symbol: "new_releases"
+                iconShape: "bun"
                 showsSeeAll: root.currentShowcaseTab ? root.currentShowcaseTab.showsSeeAll : false
                 onSeeAll: {
                     if (!root.currentShowcaseTab) return;
@@ -949,7 +1312,7 @@ Flickable {
 
             RowLayout {
                 width: parent.width
-                visible: root.showcaseTabs.length > 1 || showcaseShelf.contentWidth > showcaseShelf.width + 4
+                visible: root.showcaseTabs.length > 1 || showcaseShelf.canScroll
                 spacing: 12
 
                 SegmentedControl {
@@ -960,7 +1323,8 @@ Flickable {
                     currentIndex: root.activeShowcaseTab
                     onActivated: index => {
                         root.selectShowcaseTab(index);
-                        showcaseShelf.contentX = 0;
+                        showcaseShelf.resetScroll();
+                        showcaseShelf.playArrive();
                     }
                 }
 
@@ -968,14 +1332,14 @@ Flickable {
 
                 Row {
                     spacing: 6
-                    visible: showcaseShelf.contentWidth > showcaseShelf.width + 4
+                    visible: showcaseShelf.canScroll
 
                     IconButton {
                         variant: IconButton.Tonal
                         size: 36
                         iconSize: 18
                         symbol: "chevron_left"
-                        enabled: !showcaseShelf.atXBeginning
+                        enabled: !showcaseShelf.atBeginning
                         tooltip: "Назад"
                         onClicked: showcaseShelf.scrollBy(-1)
                     }
@@ -985,76 +1349,17 @@ Flickable {
                         size: 36
                         iconSize: 18
                         symbol: "chevron_right"
-                        enabled: !showcaseShelf.atXEnd
+                        enabled: !showcaseShelf.atEnd
                         tooltip: "Вперёд"
                         onClicked: showcaseShelf.scrollBy(1)
                     }
                 }
             }
 
-            ListView {
+            HomeCardShelf {
                 id: showcaseShelf
-                readonly property real cardWidth: root.narrow ? 156 : 188
-                property real maxCardHeight: cardWidth + 56
-
-                function updateMaxCardHeight() {
-                    let m = 0;
-                    const kids = contentItem ? contentItem.children : [];
-                    for (let i = 0; i < kids.length; ++i) {
-                        const c = kids[i];
-                        if (c && c.visible && c.implicitHeight > 0) {
-                            m = Math.max(m, c.implicitHeight);
-                        }
-                    }
-                    if (m > 0 && Math.abs(m - maxCardHeight) > 0.5) {
-                        maxCardHeight = m;
-                    }
-                }
-
-                function scrollBy(dir) {
-                    const step = Math.max(cardWidth + spacing, Math.floor(width * 0.75));
-                    const maxX = Math.max(0, contentWidth - width);
-                    const targetX = Math.max(0, Math.min(maxX, contentX + dir * step));
-                    if (Appearance.performanceMode) {
-                        contentX = targetX;
-                        return;
-                    }
-                    shelfScrollAnim.stop();
-                    shelfScrollAnim.from = contentX;
-                    shelfScrollAnim.to = targetX;
-                    shelfScrollAnim.start();
-                }
-
                 width: parent.width
-                height: Math.ceil(maxCardHeight)
-                orientation: ListView.Horizontal
-                spacing: 16
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                reuseItems: true
-                model: root.currentShowcaseItems
-                onCountChanged: Qt.callLater(updateMaxCardHeight)
-                onModelChanged: Qt.callLater(updateMaxCardHeight)
-                onCardWidthChanged: Qt.callLater(updateMaxCardHeight)
-
-                NumberAnimation {
-                    id: shelfScrollAnim
-                    target: showcaseShelf
-                    property: "contentX"
-                    duration: Appearance.motion(340)
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: Appearance.curves.expressiveDefaultSpatial
-                }
-
-                delegate: CardItem {
-                    required property var modelData
-                    cardIndex: modelData.cardIndex
-                    cardData: modelData
-                    calmHover: true
-                    width: showcaseShelf.cardWidth
-                    onImplicitHeightChanged: Qt.callLater(showcaseShelf.updateMaxCardHeight)
-                    Component.onCompleted: Qt.callLater(showcaseShelf.updateMaxCardHeight)
-                }
+                items: root.currentShowcaseItems
             }
         }
 
@@ -1075,21 +1380,32 @@ Flickable {
                 onSeeAll: clearHistory.open()
             }
 
-            GridLayout {
-                id: historyGrid
+            Item {
                 width: parent.width
-                columns: root.historyColumns
-                columnSpacing: 12
-                rowSpacing: 4
+                height: historyGrid.implicitHeight
+                clip: true
 
-                Repeater {
-                    model: Backend.history
-                    delegate: HomeHistoryRow {
-                        visibleCount: Math.min(Backend.history.count, root.historyVisibleLimit)
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        Layout.preferredWidth: Math.floor((historyGrid.width - (root.historyColumns - 1) * 12) / root.historyColumns)
-                        visible: index < root.historyVisibleLimit
+                Behavior on height {
+                    enabled: !Appearance.performanceMode
+                    ElementMove {}
+                }
+
+                GridLayout {
+                    id: historyGrid
+                    width: parent.width
+                    columns: root.historyColumns
+                    columnSpacing: 12
+                    rowSpacing: 4
+
+                    Repeater {
+                        model: Backend.history
+                        delegate: HomeHistoryRow {
+                            visibleCount: Math.min(Backend.history.count, root.historyVisibleLimit)
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: Math.floor((historyGrid.width - (root.historyColumns - 1) * 12) / root.historyColumns)
+                            visible: index < root.historyVisibleLimit
+                        }
                     }
                 }
             }
