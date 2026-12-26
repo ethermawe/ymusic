@@ -12,6 +12,7 @@ pub mod hooks;
 pub mod lastfm;
 pub mod mpris;
 pub mod slopless;
+pub mod telemetry;
 pub mod wave;
 pub mod ynison;
 

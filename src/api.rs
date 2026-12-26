@@ -575,10 +575,10 @@ impl Api {
                 items
                     .iter()
                     .filter_map(|t| {
-                        if let Some(ts) = t["timestamp"].as_str() {
-                            if latest_iso.is_none_or(|cur| ts > cur) {
-                                latest_iso = Some(ts);
-                            }
+                        if let Some(ts) = t["timestamp"].as_str()
+                            && latest_iso.is_none_or(|cur| ts > cur)
+                        {
+                            latest_iso = Some(ts);
                         }
                         let id = id_str(&t["id"])?;
                         let full = match id_str(&t["albumId"]) {
@@ -995,10 +995,10 @@ impl Api {
         let mut slots = Vec::with_capacity(items.len());
         let mut missing_ids = Vec::new();
         for item in items {
-            if let Some(ts) = item["timestamp"].as_str() {
-                if latest_iso.is_none_or(|cur| ts > cur) {
-                    latest_iso = Some(ts);
-                }
+            if let Some(ts) = item["timestamp"].as_str()
+                && latest_iso.is_none_or(|cur| ts > cur)
+            {
+                latest_iso = Some(ts);
             }
             if let Some(t) = item.get("track").and_then(parse_track) {
                 slots.push(Slot::Ready(t));
@@ -1211,7 +1211,6 @@ impl Api {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     pub fn build_plays_body(
         uid: u64,
         track: &Track,
@@ -1257,126 +1256,117 @@ impl Api {
         json!({ "plays": [play_obj] })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub async fn play_audio(
-        &self,
-        uid: u64,
-        track: &Track,
-        play_id: &str,
-        from: &str,
-        from_cache: bool,
-        total_played_seconds: f64,
-        end_position_seconds: f64,
-        context: Option<&str>,
-        context_item: Option<&str>,
-    ) {
-        let now_iso = format_iso8601_utc(SystemTime::now());
-        let track_len_secs = ((track.duration_ms as f64 / 1000.0).round() as u64).to_string();
-        let played_val = total_played_seconds.max(0.0);
-        let end_val = end_position_seconds.max(0.0);
-        let played_str = format!("{:.1}", played_val);
-        let end_str = format!("{:.1}", end_val);
-        let uid_str = uid.to_string();
-        let cache_str = if from_cache { "true" } else { "false" };
-        let album_id = track.album_id.as_deref().unwrap_or("");
-        let fallback_play_id;
-        let effective_play_id = if play_id.is_empty() {
-            fallback_play_id = crate::ynison::new_uuid_v4();
-            fallback_play_id.as_str()
-        } else {
-            play_id
-        };
-        let effective_from = if from.is_empty() {
-            "desktop_win-home-playlist_of_the_day-playlist-default"
-        } else {
-            from
-        };
-
-        let mut form = vec![
-            ("track-id", track.id.as_str()),
-            ("from-cache", cache_str),
-            ("from", effective_from),
-            ("play-id", effective_play_id),
-            ("uid", uid_str.as_str()),
-            ("timestamp", now_iso.as_str()),
-            ("client-now", now_iso.as_str()),
-            ("track-length-seconds", track_len_secs.as_str()),
-            ("total-played-seconds", played_str.as_str()),
-            ("end-position-seconds", end_str.as_str()),
-        ];
-        if !album_id.is_empty() {
-            form.push(("album-id", album_id));
+    pub fn build_play_event_body(event: &crate::telemetry::PlayEvent) -> Value {
+        let timestamp = format_iso8601_utc(event.timestamp);
+        let mut body = Self::build_plays_body(
+            event.uid,
+            &event.track,
+            &event.play_id,
+            &event.from,
+            event.from_cache,
+            event.total_played,
+            event.end_position,
+            event.context.as_deref(),
+            event.context_item.as_deref(),
+            &timestamp,
+        );
+        let play = &mut body["plays"][0];
+        if let Some(object) = play.as_object_mut() {
+            for legacy in ["uid", "clientNow", "restored"] {
+                object.remove(legacy);
+            }
         }
-        if let Some(ctx) = context.filter(|s| !s.is_empty()) {
+        play["trackLengthSeconds"] = json!(event.track.duration_ms as f64 / 1000.0);
+        play["startTimestamp"] = json!(format_iso8601_utc(event.started_at));
+        play["startPositionSeconds"] = json!((event.start_position.max(0.0) * 10.0).round() / 10.0);
+        play["changeReason"] = json!(event.reason);
+        if let Some(wave) = &event.wave {
+            play["radioSessionId"] = json!(wave.session_id);
+            if !wave.batch_id.is_empty() {
+                play["batchId"] = json!(wave.batch_id);
+            }
+        }
+        body
+    }
+
+    /// Report an actual playback event. Only fall back to the legacy endpoint
+    /// if the newer route is explicitly unsupported; sending both risks double
+    /// accounting. A failure is returned to the ordered telemetry worker.
+    pub async fn report_play(&self, event: &crate::telemetry::PlayEvent) -> Result<()> {
+        self.report_play_at(BASE, event).await
+    }
+
+    async fn report_play_at(&self, base: &str, event: &crate::telemetry::PlayEvent) -> Result<()> {
+        let now_iso = format_iso8601_utc(SystemTime::now());
+        let body = Self::build_play_event_body(event);
+        let rb = self
+            .http
+            .post(format!("{base}/plays"))
+            .header("Authorization", format!("OAuth {}", self.token))
+            .header("X-Yandex-Music-Client", DESKTOP_CLIENT_HEADER)
+            .header("Accept-Language", "ru")
+            .query(&[("clientNow", now_iso.as_str())])
+            .json(&body);
+        let (status, text) = Self::send_with_retry(rb).await?;
+        if status.is_success() {
+            return check_telemetry_response(status, &text);
+        }
+        if !matches!(status.as_u16(), 404 | 405 | 501) {
+            return check_telemetry_response(status, &text);
+        }
+
+        let timestamp = format_iso8601_utc(event.timestamp);
+        let started_at = format_iso8601_utc(event.started_at);
+        let track_length = ((event.track.duration_ms as f64 / 1000.0).round() as u64).to_string();
+        let played = format!("{:.1}", event.total_played.max(0.0));
+        let start_position = format!("{:.1}", event.start_position.max(0.0));
+        let end_position = format!("{:.1}", event.end_position.max(0.0));
+        let uid = event.uid.to_string();
+        let from_cache = if event.from_cache { "true" } else { "false" };
+        let mut form = vec![
+            ("track-id", event.track.id.as_str()),
+            ("from-cache", from_cache),
+            ("from", event.from.as_str()),
+            ("play-id", event.play_id.as_str()),
+            ("uid", uid.as_str()),
+            ("timestamp", timestamp.as_str()),
+            ("client-now", now_iso.as_str()),
+            ("start-timestamp", started_at.as_str()),
+            ("track-length-seconds", track_length.as_str()),
+            ("total-played-seconds", played.as_str()),
+            ("start-position-seconds", start_position.as_str()),
+            ("end-position-seconds", end_position.as_str()),
+            ("change-reason", event.reason),
+        ];
+        if let Some(album) = event.track.album_id.as_deref().filter(|s| !s.is_empty()) {
+            form.push(("album-id", album));
+        }
+        if let Some(ctx) = event.context.as_deref().filter(|s| !s.is_empty()) {
             form.push(("context", ctx));
             if ctx == "playlist"
-                && let Some(item) = context_item.filter(|s| !s.is_empty())
+                && let Some(item) = event.context_item.as_deref()
             {
                 form.push(("playlist-id", item));
             }
         }
-        if let Some(item) = context_item.filter(|s| !s.is_empty()) {
+        if let Some(item) = event.context_item.as_deref().filter(|s| !s.is_empty()) {
             form.push(("context-item", item));
         }
-
-        let play_audio_rb = self
+        if let Some(wave) = &event.wave {
+            form.push(("radio-session-id", wave.session_id.as_str()));
+            if !wave.batch_id.is_empty() {
+                form.push(("batch-id", wave.batch_id.as_str()));
+            }
+        }
+        let rb = self
             .http
-            .post(format!("{BASE}/play-audio"))
+            .post(format!("{base}/play-audio"))
             .header("Authorization", format!("OAuth {}", self.token))
             .header("X-Yandex-Music-Client", DESKTOP_CLIENT_HEADER)
             .header("Accept-Language", "ru")
             .form(&form);
-        match Self::send_with_retry(play_audio_rb).await {
-            Ok((status, text)) if !status.is_success() => {
-                eprintln!(
-                    "play-audio HTTP {} (track {}): {}",
-                    status.as_u16(),
-                    track.id,
-                    text
-                );
-            }
-            Err(e) => {
-                eprintln!("play-audio error (track {}): {e:#}", track.id);
-            }
-            Ok(_) => {}
-        }
-
-        if played_val >= 1.0 {
-            let body = Self::build_plays_body(
-                uid,
-                track,
-                effective_play_id,
-                effective_from,
-                from_cache,
-                played_val,
-                end_val,
-                context,
-                context_item,
-                &now_iso,
-            );
-            let rb = self
-                .http
-                .post(format!("{BASE}/plays"))
-                .header("Authorization", format!("OAuth {}", self.token))
-                .header("X-Yandex-Music-Client", DESKTOP_CLIENT_HEADER)
-                .header("Accept-Language", "ru")
-                .query(&[("clientNow", now_iso.as_str())])
-                .json(&body);
-            match Self::send_with_retry(rb).await {
-                Ok((status, text)) if !status.is_success() => {
-                    eprintln!(
-                        "POST /plays HTTP {} (track {}): {}",
-                        status.as_u16(),
-                        track.id,
-                        text
-                    );
-                }
-                Err(e) => {
-                    eprintln!("POST /plays error (track {}): {e:#}", track.id);
-                }
-                Ok(_) => {}
-            }
-        }
+        let (status, text) = Self::send_with_retry(rb).await?;
+        check_telemetry_response(status, &text)
     }
 
     pub async fn music_history(&self) -> Result<Vec<Track>> {
@@ -1395,66 +1385,26 @@ impl Api {
             }
         };
 
-        let mut tracks = Vec::new();
-        let mut missing_ids = Vec::new();
-        let mut seen = HashSet::new();
-
-        let collect_item = |item: &Value,
-                            tracks: &mut Vec<Track>,
-                            missing_ids: &mut Vec<String>,
-                            seen: &mut HashSet<String>| {
-            let candidates = [
-                &item["data"]["fullModel"],
-                &item["data"]["track"],
-                &item["track"],
-                item,
-            ];
-            for cand in candidates {
-                if let Some(t) = parse_track(cand) {
-                    if seen.insert(t.id.clone()) {
-                        tracks.push(t);
-                    }
-                    return;
-                }
-            }
-            if let Some(id) = id_str(&item["data"]["itemId"]["trackId"])
-                .or_else(|| id_str(&item["itemId"]["trackId"]))
-                .or_else(|| id_str(&item["trackId"]))
-                && seen.insert(id.clone())
-            {
-                missing_ids.push(id);
-            }
+        let entries = parse_history_entries(&r);
+        let missing_ids: Vec<String> = entries
+            .iter()
+            .filter_map(|(id, track)| track.is_none().then_some(id.clone()))
+            .take(50)
+            .collect();
+        let fetched = if missing_ids.is_empty() {
+            std::collections::HashMap::new()
+        } else {
+            self.tracks(&missing_ids)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|t| (t.id.clone(), t))
+                .collect()
         };
-
-        if let Some(tabs) = r["historyTabs"].as_array() {
-            for tab in tabs {
-                if let Some(groups) = tab["items"].as_array() {
-                    for group in groups {
-                        if let Some(sub_items) = group["items"].as_array() {
-                            for sub in sub_items {
-                                collect_item(sub, &mut tracks, &mut missing_ids, &mut seen);
-                            }
-                        } else {
-                            collect_item(group, &mut tracks, &mut missing_ids, &mut seen);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(arr) = r["tracks"].as_array() {
-            for item in arr {
-                collect_item(item, &mut tracks, &mut missing_ids, &mut seen);
-            }
-        }
-
-        if !missing_ids.is_empty() {
-            missing_ids.truncate(50);
-            if let Ok(fetched) = self.tracks(&missing_ids).await {
-                for t in fetched {
-                    tracks.push(t);
-                }
-            }
-        }
+        let mut tracks: Vec<Track> = entries
+            .into_iter()
+            .filter_map(|(id, track)| track.or_else(|| fetched.get(&id).cloned()))
+            .collect();
         tracks.truncate(100);
         Ok(tracks)
     }
@@ -1699,27 +1649,35 @@ impl Api {
         })
     }
 
-    pub async fn rotor_feedback(
+    #[allow(clippy::too_many_arguments)]
+    pub async fn rotor_feedback_at(
         &self,
         session_id: &str,
         batch_id: &str,
         event_type: &str,
         track_id: Option<&str>,
         total_played_seconds: Option<f64>,
-    ) {
-        let body = build_rotor_feedback_body(
+        track_length: Option<f64>,
+        timestamp: SystemTime,
+    ) -> Result<()> {
+        let mut body = build_rotor_feedback_body(
             batch_id,
             event_type,
             track_id,
             total_played_seconds,
-            SystemTime::now(),
+            timestamp,
         );
-        if let Err(e) = self
-            .post_json(&format!("/rotor/session/{session_id}/feedback"), &body)
-            .await
-        {
-            eprintln!("Rotor feedback ({event_type}) error: {e:#}");
+        if let Some(length) = track_length.filter(|value| value.is_finite() && *value > 0.0) {
+            body["event"]["trackLengthSeconds"] = json!(length);
         }
+        let rb = self
+            .auth(
+                self.http
+                    .post(format!("{BASE}/rotor/session/{session_id}/feedback")),
+            )
+            .json(&body);
+        let (status, text) = Self::send_with_retry(rb).await?;
+        check_telemetry_response(status, &text)
     }
 
     /// Получает прямую подписанную ссылку и метаданные потока через `/get-file-info` (с поддержкой Lossless FLAC, AAC, MP3)
@@ -2661,6 +2619,90 @@ fn format_iso8601_utc(t: SystemTime) -> String {
     let y = y + i64::from(m <= 2);
 
     format!("{y:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}.{millis:03}Z")
+}
+
+// Successful telemetry endpoints can return an empty body.
+fn check_telemetry_response(status: reqwest::StatusCode, body: &str) -> Result<()> {
+    if !status.is_success() {
+        bail!("HTTP {} while sending playback telemetry", status.as_u16());
+    }
+    if body.trim().is_empty() || body.trim() == "ok" {
+        return Ok(());
+    }
+    let value: Value = serde_json::from_str(body).context("invalid playback telemetry response")?;
+    if value.get("error").is_some_and(|v| !v.is_null()) || value["result"] == false {
+        bail!("API rejected playback telemetry");
+    }
+    Ok(())
+}
+
+fn parse_history_entries(root: &Value) -> Vec<(String, Option<Track>)> {
+    fn collect(
+        item: &Value,
+        entries: &mut Vec<(String, Option<Track>)>,
+        seen: &mut HashSet<String>,
+    ) {
+        // Do not parse album/playlist context fullModel as a track.
+        if item.get("data").is_some() && item["type"].as_str().is_some_and(|kind| kind != "track") {
+            return;
+        }
+        // Full models and ID-only history records appear together.
+        let candidates = [
+            &item["data"]["fullModel"],
+            &item["data"]["track"],
+            &item["track"],
+            &item["fullModel"],
+            item,
+        ];
+        for cand in candidates {
+            if let Some(track) = parse_track(cand) {
+                if seen.insert(track.id.clone()) {
+                    entries.push((track.id.clone(), Some(track)));
+                } else if let Some((_, slot)) = entries
+                    .iter_mut()
+                    .find(|(id, slot)| *id == track.id && slot.is_none())
+                {
+                    *slot = Some(track);
+                }
+                return;
+            }
+        }
+        if let Some(id) = id_str(&item["data"]["itemId"]["trackId"])
+            .or_else(|| id_str(&item["itemId"]["trackId"]))
+            .or_else(|| id_str(&item["trackId"]))
+            .or_else(|| id_str(&item["data"]["trackId"]))
+            && seen.insert(id.clone())
+        {
+            entries.push((id, None));
+        }
+    }
+
+    let mut entries = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(tabs) = root["historyTabs"].as_array() {
+        for tab in tabs {
+            if let Some(groups) = tab["items"].as_array().or_else(|| tab["groups"].as_array()) {
+                for group in groups {
+                    if let Some(items) = group["tracks"]
+                        .as_array()
+                        .or_else(|| group["items"].as_array())
+                    {
+                        for item in items {
+                            collect(item, &mut entries, &mut seen);
+                        }
+                    } else {
+                        collect(group, &mut entries, &mut seen);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(items) = root["tracks"].as_array() {
+        for item in items {
+            collect(item, &mut entries, &mut seen);
+        }
+    }
+    entries
 }
 
 fn build_rotor_feedback_body(
@@ -3685,6 +3727,170 @@ mod tests {
         assert_eq!(p["totalPlayedSeconds"], 92.3);
         assert_eq!(p["endPositionSeconds"], 92.3);
         assert_eq!(p["restored"], false);
+    }
+
+    #[test]
+    fn history_groups_tracks_and_legacy_items_preserve_order() {
+        let root = json!({"historyTabs":[{"items":[
+            {"context":{"type":"album","data":{"fullModel":{"id":"album"}}},
+             "tracks":[
+                {"type":"track","data":{"itemId":{"trackId":"first"}}},
+                {"type":"track","data":{"fullModel":{"id":"second","title":"Second"}}},
+                {"type":"album","data":{"fullModel":{"id":"not_a_track"}}}
+             ]},
+            {"items":[{"type":"track","data":{"fullModel":{"id":"first","title":"First"}}},
+                      {"type":"track","data":{"itemId":{"trackId":"third"}}}]}
+        ]}],"tracks":[{"id":"fourth","title":"Fourth"}]});
+        let entries = parse_history_entries(&root);
+        assert_eq!(
+            entries
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["first", "second", "third", "fourth"]
+        );
+        assert_eq!(entries[0].1.as_ref().unwrap().title, "First");
+        assert!(entries[2].1.is_none());
+    }
+
+    #[test]
+    fn play_event_has_stable_origin_and_separate_elapsed_and_position() {
+        let track =
+            parse_track(&json!({"id":"123","title":"Synthetic fixture","durationMs":180000}))
+                .unwrap();
+        let event = crate::telemetry::PlayEvent {
+            uid: 42,
+            track,
+            play_id: "one-play".into(),
+            from: "desktop_win-home-radio-default".into(),
+            from_cache: true,
+            context: Some("radio".into()),
+            context_item: Some("user:onyourwave".into()),
+            wave: Some(crate::telemetry::WaveOrigin {
+                session_id: "session-a".into(),
+                batch_id: "batch-a".into(),
+            }),
+            started_at: UNIX_EPOCH + Duration::from_secs(10),
+            timestamp: UNIX_EPOCH + Duration::from_secs(60),
+            start_position: 60.0,
+            total_played: 25.5,
+            end_position: 90.0,
+            reason: "skip",
+        };
+        let body = Api::build_play_event_body(&event);
+        let p = &body["plays"][0];
+        assert_eq!(p["playId"], "one-play");
+        assert_eq!(p["radioSessionId"], "session-a");
+        assert_eq!(p["batchId"], "batch-a");
+        assert_eq!(p["startTimestamp"], "1970-01-01T00:00:10.000Z");
+        assert_eq!(p["timestamp"], "1970-01-01T00:01:00.000Z");
+        assert_eq!(p["changeReason"], "skip");
+        assert_eq!(p["startPositionSeconds"], 60.0);
+        assert_eq!(p["totalPlayedSeconds"], 25.5);
+        assert_eq!(p["endPositionSeconds"], 90.0);
+        assert_eq!(p["fromCache"], true);
+    }
+
+    #[test]
+    fn telemetry_accepts_empty_success_but_reports_http_and_api_errors() {
+        use reqwest::StatusCode;
+        assert!(check_telemetry_response(StatusCode::NO_CONTENT, "").is_ok());
+        assert!(check_telemetry_response(StatusCode::OK, r#"{"result":"ok"}"#).is_ok());
+        assert!(
+            check_telemetry_response(StatusCode::OK, r#"{"error":{"name":"rejected"}}"#).is_err()
+        );
+        assert!(check_telemetry_response(StatusCode::BAD_REQUEST, "").is_err());
+        assert!(check_telemetry_response(StatusCode::OK, "<html>").is_err());
+    }
+
+    #[tokio::test]
+    async fn plays_transport_uses_modern_endpoint_and_only_falls_back_when_unsupported() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        async fn serve(statuses: Vec<u16>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let job = tokio::spawn(async move {
+                let mut requests = Vec::new();
+                for status in statuses {
+                    let (mut socket, _) =
+                        tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                            .await
+                            .unwrap()
+                            .unwrap();
+                    let mut bytes = Vec::new();
+                    loop {
+                        let mut chunk = [0; 4096];
+                        let n = socket.read(&mut chunk).await.unwrap();
+                        if n == 0 {
+                            break;
+                        }
+                        bytes.extend_from_slice(&chunk[..n]);
+                        if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let header = String::from_utf8_lossy(&bytes[..end]);
+                            let length = header
+                                .lines()
+                                .find_map(|line| {
+                                    let (key, value) = line.split_once(':')?;
+                                    key.eq_ignore_ascii_case("content-length")
+                                        .then(|| value.trim().parse::<usize>().unwrap())
+                                })
+                                .unwrap_or(0);
+                            if bytes.len() >= end + 4 + length {
+                                break;
+                            }
+                        }
+                    }
+                    requests.push(String::from_utf8(bytes).unwrap());
+                    let response = format!(
+                        "HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    socket.write_all(response.as_bytes()).await.unwrap();
+                }
+                requests
+            });
+            (format!("http://{addr}"), job)
+        }
+        let event = crate::telemetry::PlayEvent {
+            uid: 42,
+            track: parse_track(&json!({"id":"synthetic","title":"Fixture","durationMs":90000}))
+                .unwrap(),
+            play_id: "one-play-id".into(),
+            from: "desktop_win-home-radio-default".into(),
+            from_cache: false,
+            context: Some("radio".into()),
+            context_item: None,
+            wave: Some(crate::telemetry::WaveOrigin {
+                session_id: "s".into(),
+                batch_id: "b".into(),
+            }),
+            started_at: UNIX_EPOCH + Duration::from_secs(1),
+            timestamp: UNIX_EPOCH + Duration::from_secs(31),
+            start_position: 0.0,
+            total_played: 30.0,
+            end_position: 30.0,
+            reason: "finish",
+        };
+        let api = Api::new(
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+            "synthetic-token".into(),
+        );
+        let (url, job) = serve(vec![204]).await;
+        api.report_play_at(&url, &event).await.unwrap();
+        let requests = job.await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with("POST /plays?clientNow="));
+        assert!(requests[0].contains(r#""playId":"one-play-id""#));
+        assert!(requests[0].contains(r#""radioSessionId":"s""#));
+        let (url, job) = serve(vec![404, 204]).await;
+        api.report_play_at(&url, &event).await.unwrap();
+        let requests = job.await.unwrap();
+        assert!(requests[0].starts_with("POST /plays?clientNow="));
+        assert!(requests[1].starts_with("POST /play-audio "));
+        assert!(requests[1].contains("play-id=one-play-id"));
+        let (url, job) = serve(vec![401]).await;
+        assert!(api.report_play_at(&url, &event).await.is_err());
+        assert_eq!(job.await.unwrap().len(), 1);
     }
 
     #[test]

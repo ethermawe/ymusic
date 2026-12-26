@@ -2,7 +2,7 @@ use parking_lot::{Mutex, RwLock};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
@@ -16,6 +16,7 @@ use crate::discord::Discord;
 use crate::history;
 use crate::lastfm::{Lastfm, LastfmConfig};
 use crate::mpris::{Action as MprisAction, Meta as MprisMeta, Mpris, Status as MprisStatus};
+use crate::telemetry::{ActivePlay, ListeningClock, PlayEvent, WaveOrigin, Work as TelemetryWork};
 use crate::ynison::{LocalPlaybackSnapshot, LocalTrackMeta, Ynison, YnisonAction};
 
 pub const EVENT_LOGIN_STATUS: i32 = 1;
@@ -254,12 +255,30 @@ pub struct WaveState {
     pub session_id: String,
     pub batch_id: String,
     pub tracks: Vec<Track>,
+    pub origins: HashMap<String, WaveOrigin>,
     pub filters: Vec<String>,
     pub fetching_more: bool,
     pub resume_on_load: bool,
 }
 
 impl WaveState {
+    fn origin_for(&self, track: &Track) -> Option<WaveOrigin> {
+        self.origins
+            .get(&track.composite_id())
+            .filter(|origin| !origin.batch_id.is_empty())
+            .cloned()
+    }
+
+    fn remember_batch(&mut self, tracks: &[Track]) {
+        let origin = WaveOrigin {
+            session_id: self.session_id.clone(),
+            batch_id: self.batch_id.clone(),
+        };
+        for track in tracks {
+            self.origins.insert(track.composite_id(), origin.clone());
+        }
+    }
+
     pub fn cache_key(&self) -> String {
         format!("wave:{}:{}", self.seed, self.filters.join(","))
     }
@@ -302,11 +321,8 @@ pub struct State {
     pub ai_strict_tracks: bool,
     pub show_ai_labels: bool,
     pub history_generation: Option<u64>,
-    pub current_play_id: String,
-    pub current_play_from: String,
-    pub current_play_context: Option<String>,
-    pub current_play_context_item: Option<String>,
-    pub play_scrobbled: bool,
+    active_play: Option<ActivePlay>,
+    telemetry_sender: Option<tokio::sync::mpsc::UnboundedSender<TelemetryWork>>,
     pub view_cover_uri: Option<String>,
     pub api: Option<Api>,
     pub uid: u64,
@@ -745,7 +761,12 @@ fn resolve_play_context(st: &State) -> (String, Option<String>, Option<String>) 
         return (
             "desktop_win-home-radio-default".to_string(),
             Some("radio".to_string()),
-            Some(w.seed.clone()),
+            Some(
+                std::iter::once(w.seed.as_str())
+                    .chain(w.filters.iter().map(String::as_str))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
         );
     }
     if let Some(pl) = &st.active_playlist {
@@ -938,6 +959,38 @@ mod queue_tests {
         assert_eq!(current_track(&st).unwrap().id, "b");
     }
 
+    #[test]
+    fn wave_origins_stay_with_tracks_when_prefetch_or_session_changes() {
+        let old = track("one");
+        let next = track("two");
+        let mut wave = WaveState {
+            seed: "user:onyourwave".into(),
+            title: "Wave".into(),
+            session_id: "s1".into(),
+            batch_id: "b1".into(),
+            tracks: vec![old.clone()],
+            origins: HashMap::new(),
+            filters: Vec::new(),
+            fetching_more: false,
+            resume_on_load: false,
+        };
+        wave.remember_batch(std::slice::from_ref(&old));
+        wave.batch_id = "b2".into();
+        wave.remember_batch(std::slice::from_ref(&next));
+        assert_eq!(wave.origin_for(&old).unwrap().batch_id, "b1");
+        assert_eq!(wave.origin_for(&next).unwrap().batch_id, "b2");
+        wave.session_id = "s2".into();
+        wave.batch_id = "b3".into();
+        let future = track("three");
+        wave.remember_batch(std::slice::from_ref(&future));
+        assert_eq!(wave.origin_for(&old).unwrap().session_id, "s1");
+        assert_eq!(wave.origin_for(&future).unwrap().session_id, "s2");
+        assert!(wave.origin_for(&track("manual")).is_none());
+        let serialized = serde_json::to_value(&wave.origins).unwrap();
+        let restored: HashMap<String, WaveOrigin> = serde_json::from_value(serialized).unwrap();
+        assert_eq!(restored, wave.origins);
+    }
+
     struct CaptureSink(Arc<Mutex<Vec<(i32, String)>>>);
     impl EventSink for CaptureSink {
         fn on_event(&self, event_type: i32, json_data: &str) {
@@ -950,6 +1003,137 @@ mod queue_tests {
         RT.get_or_init(|| tokio::runtime::Runtime::new().expect("test tokio runtime"))
             .handle()
             .clone()
+    }
+
+    #[test]
+    fn actual_start_and_finish_are_ordered_and_keep_original_wave_origin() {
+        let rt = shared_test_rt_handle();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TelemetryWork>();
+        let api = Api::new(api::http_client(), "fixture-not-a-real-token".into());
+        let track = track("fixture");
+        let origin = WaveOrigin {
+            session_id: "s1".into(),
+            batch_id: "b1".into(),
+        };
+        let active = ActivePlay {
+            generation: 9,
+            api: Some(api.clone()),
+            event: PlayEvent {
+                uid: 1,
+                track: track.clone(),
+                play_id: "p".into(),
+                from: "test".into(),
+                from_cache: false,
+                context: Some("radio".into()),
+                context_item: None,
+                wave: Some(origin.clone()),
+                started_at: SystemTime::now(),
+                timestamp: SystemTime::now(),
+                start_position: 0.0,
+                total_played: 0.0,
+                end_position: 0.0,
+                reason: "in_progress",
+            },
+            started: false,
+            progress_enqueued: false,
+            clock: ListeningClock::default(),
+            finish_reason: None,
+        };
+        let core = Arc::new(YMusicCore {
+            batch_running: AtomicBool::new(false),
+            batch_cancel: AtomicBool::new(false),
+            batch_cancel_tx: tokio::sync::watch::channel(false).0,
+            playlist_creating: AtomicBool::new(false),
+            login_gen: std::sync::atomic::AtomicU64::new(0),
+            rt_handle: rt.clone(),
+            runtime: None,
+            http: api::http_client(),
+            state: Arc::new(Mutex::new(State {
+                generation: 9,
+                active_play: Some(active),
+                telemetry_sender: Some(tx),
+                playing_from_cache_gen: Some(9),
+                ..State::default()
+            })),
+            cover_sem: Arc::new(Semaphore::new(4)),
+            audio: Audio::spawn(|_| {}),
+            mpris: Mpris::spawn(&rt, |_| {}),
+            discord: Discord::spawn(),
+            lastfm: Lastfm::disabled(),
+            ynison: Ynison::disabled(),
+            ynison_applying_remote: AtomicBool::new(false),
+            hooks: Arc::new(crate::hooks::HookPipeline::default()),
+            sink: Arc::new(CaptureSink(Arc::new(Mutex::new(Vec::new())))),
+        });
+        core.enqueue_telemetry(
+            &mut core.state.lock(),
+            TelemetryWork::Rotor {
+                api,
+                origin: origin.clone(),
+                kind: "radioStarted",
+                track: None,
+                played: None,
+                track_length: None,
+                timestamp: SystemTime::now(),
+            },
+        );
+        // No trackStarted nor play record until audio actually starts.
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            TelemetryWork::Rotor {
+                kind: "radioStarted",
+                ..
+            }
+        ));
+        assert!(rx.try_recv().is_err());
+        core.clone().on_audio(Event::Started(9));
+        core.clone().on_audio(Event::Started(9));
+        match rx.try_recv().unwrap() {
+            TelemetryWork::Rotor {
+                kind: "trackStarted",
+                origin: got,
+                ..
+            } => assert_eq!(got, origin),
+            _ => panic!("expected trackStarted"),
+        }
+        let started = match rx.try_recv().unwrap() {
+            TelemetryWork::Play(_, event) => event,
+            _ => panic!("expected Play start"),
+        };
+        assert_eq!(started.total_played, 0.0);
+        assert!(started.from_cache);
+        assert!(rx.try_recv().is_err());
+        {
+            let mut st = core.state.lock();
+            let play = st.active_play.as_mut().unwrap();
+            play.clock.played = 12.0;
+            play.clock.position = 70.0;
+            // queue can be replaced independently from the active event.
+            st.queue.clear();
+            st.wave = None;
+            core.finish_current_telemetry(&mut st, "skip");
+            core.finish_current_telemetry(&mut st, "skip");
+        }
+        match rx.try_recv().unwrap() {
+            TelemetryWork::Rotor {
+                kind: "skip",
+                origin: got,
+                played: Some(12.0),
+                ..
+            } => assert_eq!(got, origin),
+            _ => panic!("expected skip with original batch"),
+        }
+        let ended = match rx.try_recv().unwrap() {
+            TelemetryWork::Play(_, event) => event,
+            _ => panic!("expected Play end"),
+        };
+        assert_eq!(ended.play_id, started.play_id);
+        assert_eq!(ended.started_at, started.started_at);
+        assert_eq!(ended.reason, "skip");
+        assert_eq!(ended.total_played, 12.0);
+        assert_eq!(ended.end_position, 70.0);
+        assert_eq!(ended.wave, Some(origin));
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
@@ -980,6 +1164,7 @@ mod queue_tests {
                     session_id: "sid-1".into(),
                     batch_id: "bid-1".into(),
                     tracks: vec![track("t1")],
+                    origins: HashMap::new(),
                     filters: vec!["settingMood:energetic".into()],
                     fetching_more: false,
                     resume_on_load: false,
@@ -1822,7 +2007,7 @@ impl YMusicCore {
                             this.send_view_feature();
                         }
                         Err(e) => {
-                            this.error(&format!("Не удалось изменить настройку «Меньше ИИ»: {e}"));
+                            this.error(format!("Не удалось изменить настройку «Меньше ИИ»: {e}"));
                             this.send_view_feature();
                         }
                     }
@@ -2978,6 +3163,17 @@ impl YMusicCore {
 
     pub fn shutdown(&self) {
         self.persist_session_sync();
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let mut st = self.state.lock();
+            self.finish_current_telemetry(&mut st, "other_track");
+            if st.telemetry_sender.is_some() {
+                self.enqueue_telemetry(&mut st, TelemetryWork::Flush(tx));
+            } else {
+                let _ = tx.send(());
+            }
+        }
+        let _ = rx.recv_timeout(Duration::from_secs(2));
         self.audio.stop();
         self.discord.set_stopped();
         self.lastfm.set_stopped();
@@ -3399,6 +3595,7 @@ impl YMusicCore {
         });
         {
             let mut st = self.state.lock();
+            self.finish_current_telemetry(&mut st, "other_track");
             *st = State {
                 generation: st.generation + 1,
                 view_id: st.view_id + 1,
@@ -4779,15 +4976,24 @@ impl YMusicCore {
                 if st.view_id != view {
                     return;
                 }
+                this.finish_current_telemetry(&mut st, "other_track");
                 st.wave = Some(WaveState {
                     seed: seed.clone(),
                     title: title.clone(),
                     session_id: session.session_id.clone(),
                     batch_id: session.batch_id.clone(),
                     tracks: session.tracks.clone(),
+                    origins: HashMap::new(),
                     filters: filters.clone(),
                     fetching_more: false,
                     resume_on_load: false,
+                });
+                if let Some(w) = &mut st.wave {
+                    w.remember_batch(&session.tracks);
+                }
+                this.enqueue_telemetry(&mut st, TelemetryWork::Rotor {
+                    api: api.clone(), origin: WaveOrigin { session_id: session.session_id.clone(), batch_id: session.batch_id.clone() },
+                    kind: "radioStarted", track: None, played: None, track_length: None, timestamp: SystemTime::now(),
                 });
                 let persist_selected = selected.is_some();
                 if let Some(selected) = selected { st.wave_selected = selected; }
@@ -4802,11 +5008,6 @@ impl YMusicCore {
                     });
                 }
             }
-            let (sid, bid) = (session.session_id.clone(), session.batch_id.clone());
-            let api_fb = api.clone();
-            tokio::spawn(async move {
-                api_fb.rotor_feedback(&sid, &bid, "radioStarted", None, None).await;
-            });
             this.apply_cached_view(
                 view,
                 Some(&cache_key),
@@ -5826,7 +6027,11 @@ impl YMusicCore {
             } else {
                 st.liked_ids.remove(&track.id);
             }
-            (api, add, st.wave.clone())
+            (
+                api,
+                add,
+                st.wave.as_ref().and_then(|w| w.origin_for(&track)),
+            )
         };
         self.update_likes_cache(&track, add);
         self.refresh_rows();
@@ -5855,16 +6060,20 @@ impl YMusicCore {
                 this.error(format!("Лайк: {e:#}"));
                 return;
             }
-            if let Some(w) = wave {
-                let ev = if add { "like" } else { "unlike" };
-                api.rotor_feedback(
-                    &w.session_id,
-                    &w.batch_id,
-                    ev,
-                    Some(&track.composite_id()),
-                    None,
-                )
-                .await;
+            if let Some(origin) = wave {
+                let kind = if add { "like" } else { "unlike" };
+                this.enqueue_telemetry(
+                    &mut this.state.lock(),
+                    TelemetryWork::Rotor {
+                        api: api.clone(),
+                        origin,
+                        kind,
+                        track: Some(track.composite_id()),
+                        played: None,
+                        track_length: None,
+                        timestamp: SystemTime::now(),
+                    },
+                );
             }
             this.lastfm.love_track(&track, add);
         });
@@ -5878,7 +6087,16 @@ impl YMusicCore {
                 return;
             };
             let was_liked = st.liked_ids.remove(&track.id);
-            (api, track, st.position_secs, st.wave.clone(), was_liked)
+            let played = st
+                .active_play
+                .as_ref()
+                .filter(|p| p.event.track.id == track.id)
+                .map_or(0.0, |p| p.clock.played);
+            let origin = st.wave.as_ref().and_then(|w| w.origin_for(&track));
+            if let Some(play) = &mut st.active_play {
+                play.finish_reason = Some("dislike");
+            }
+            (api, track, played, origin, was_liked)
         };
         if was_liked {
             self.update_likes_cache(&track, false);
@@ -5900,15 +6118,19 @@ impl YMusicCore {
                 this.error(format!("Дизлайк: {e:#}"));
                 return;
             }
-            if let Some(w) = wave {
-                api.rotor_feedback(
-                    &w.session_id,
-                    &w.batch_id,
-                    "dislike",
-                    Some(&track.composite_id()),
-                    Some(played),
-                )
-                .await;
+            if let Some(origin) = wave {
+                this.enqueue_telemetry(
+                    &mut this.state.lock(),
+                    TelemetryWork::Rotor {
+                        api: api.clone(),
+                        origin,
+                        kind: "dislike",
+                        track: Some(track.composite_id()),
+                        played: Some(played),
+                        track_length: None,
+                        timestamp: SystemTime::now(),
+                    },
+                );
             }
         });
         self.step(1, true);
@@ -5949,6 +6171,9 @@ impl YMusicCore {
             if waiting && let Some(w) = &mut st.wave {
                 w.resume_on_load = true;
             }
+            if !waiting {
+                self.finish_current_telemetry(&mut st, "other_track");
+            }
             waiting
         };
         if waiting_for_wave {
@@ -5973,27 +6198,91 @@ impl YMusicCore {
         );
     }
 
+    // Every telemetry item is enqueued synchronously while holding the player
+    // state lock. A single worker serializes network requests in that order.
+    fn enqueue_telemetry(&self, st: &mut State, work: TelemetryWork) {
+        if st.telemetry_sender.as_ref().is_none_or(|tx| tx.is_closed()) {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TelemetryWork>();
+            st.telemetry_sender = Some(tx);
+            let sink = self.sink.clone();
+            self.rt_handle.spawn(async move {
+                let mut last_warning: Option<Instant> = None;
+                while let Some(work) = rx.recv().await {
+                    if let Err(err) = work.send().await {
+                        eprintln!("{err:#}");
+                        if last_warning.is_none_or(|at| at.elapsed() >= Duration::from_secs(300)) {
+                            last_warning = Some(Instant::now());
+                            if let Ok(payload) = serde_json::to_string(&StatusPayload {
+                                text: "Не удалось отправить статистику прослушивания (подробности в журнале).".into(),
+                            }) {
+                                sink.on_event(EVENT_STATUS_MSG, &payload);
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        if let Some(tx) = &st.telemetry_sender
+            && tx.send(work).is_err()
+        {
+            eprintln!("playback telemetry queue closed");
+        }
+    }
+
+    fn queue_play_event(&self, st: &mut State, reason: &'static str) {
+        let report = st.active_play.as_ref().and_then(|play| {
+            play.api
+                .clone()
+                .filter(|_| play.started)
+                .map(|api| (api, play.report(reason)))
+        });
+        if let Some((api, event)) = report {
+            self.enqueue_telemetry(st, TelemetryWork::Play(api, Box::new(event)));
+        }
+    }
+
+    fn finish_current_telemetry(&self, st: &mut State, reason: &'static str) {
+        let Some(play) = st.active_play.take() else {
+            return;
+        };
+        if !play.started {
+            return;
+        }
+        let reason = play.finish_reason.unwrap_or(reason);
+        if let Some(api) = play.api.clone() {
+            if let Some(origin) = play.event.wave.clone() {
+                self.enqueue_telemetry(
+                    st,
+                    TelemetryWork::Rotor {
+                        api: api.clone(),
+                        origin,
+                        kind: if reason == "finish" {
+                            "trackFinished"
+                        } else {
+                            "skip"
+                        },
+                        track: Some(play.event.track.composite_id()),
+                        played: Some(play.clock.played),
+                        track_length: (reason == "finish")
+                            .then_some(play.event.track.duration_ms as f64 / 1000.0),
+                        timestamp: SystemTime::now(),
+                    },
+                );
+            }
+            self.enqueue_telemetry(st, TelemetryWork::Play(api, Box::new(play.report(reason))));
+        }
+    }
+
     pub fn play_index(self: Arc<Self>, index: usize, manual_skip: bool) {
         self.play_index_at(index, manual_skip, None);
     }
 
     pub fn play_index_at(self: Arc<Self>, index: usize, manual_skip: bool, start_at: Option<f64>) {
         let (
-            prev_track,
-            prev_played,
-            prev_play_id,
-            prev_from,
-            prev_ctx,
-            prev_ctx_item,
-            play_id,
-            cur_from,
-            cur_ctx,
-            cur_ctx_item,
             track,
             upcoming_track_ids,
             generation,
             api,
-            uid,
             current_idx,
             liked,
             wave,
@@ -6012,12 +6301,11 @@ impl YMusicCore {
             let track = apply_mod_track_override(&raw_track);
             let api = st.api.clone();
             let uid = st.uid;
-            let prev_track = current_track(&st).cloned();
-            let prev_played = st.position_secs;
-            let prev_play_id = st.current_play_id.clone();
-            let prev_from = std::mem::take(&mut st.current_play_from);
-            let prev_ctx = st.current_play_context.take();
-            let prev_ctx_item = st.current_play_context_item.take();
+            self.finish_current_telemetry(
+                &mut st,
+                if manual_skip { "skip" } else { "other_track" },
+            );
+            let origin = st.wave.as_ref().and_then(|w| w.origin_for(&raw_track));
             let (cur_from, cur_ctx, cur_ctx_item) = resolve_play_context(&st);
             let upcoming_track_ids: Vec<String> = st.queue[index + 1..]
                 .iter()
@@ -6047,11 +6335,33 @@ impl YMusicCore {
             st.current = Some(index);
             st.generation += 1;
             let play_id = crate::ynison::new_uuid_v4();
-            st.current_play_id = play_id.clone();
-            st.current_play_from = cur_from.clone();
-            st.current_play_context = cur_ctx.clone();
-            st.current_play_context_item = cur_ctx_item.clone();
-            st.play_scrobbled = false;
+            let mut clock = ListeningClock::default();
+            clock.reanchor(initial_pos);
+            let now = SystemTime::now();
+            st.active_play = Some(ActivePlay {
+                generation: st.generation,
+                api: api.clone(),
+                event: PlayEvent {
+                    uid,
+                    track: raw_track.clone(),
+                    play_id,
+                    from: cur_from,
+                    from_cache: false,
+                    context: cur_ctx,
+                    context_item: cur_ctx_item,
+                    wave: origin,
+                    started_at: now,
+                    timestamp: now,
+                    start_position: initial_pos,
+                    total_played: 0.0,
+                    end_position: initial_pos,
+                    reason: "in_progress",
+                },
+                started: false,
+                progress_enqueued: false,
+                clock,
+                finish_reason: None,
+            });
             st.duration_secs = duration_secs;
             st.position_secs = initial_pos;
             st.last_saved_sec = 0;
@@ -6059,26 +6369,16 @@ impl YMusicCore {
             st.playing_from_cache_gen = None;
             st.history_generation = None;
             st.resume_at = (initial_pos > 0.0).then_some(initial_pos);
+            st.last_seek_time = None;
             let liked = st.liked_ids.contains(&track.id);
             (
-                prev_track,
-                prev_played,
-                prev_play_id,
-                prev_from,
-                prev_ctx,
-                prev_ctx_item,
-                play_id,
-                cur_from,
-                cur_ctx,
-                cur_ctx_item,
                 track,
                 upcoming_track_ids,
                 st.generation,
                 api,
-                uid,
                 current_list_index(&st),
                 liked,
-                st.wave.clone(),
+                st.wave.is_some(),
                 initial_pos,
                 duration_secs,
                 audio_quality,
@@ -6105,7 +6405,7 @@ impl YMusicCore {
                         st.audio_started = false;
                     }
                 }
-                if wave.is_some() {
+                if wave {
                     self.clone().maybe_extend_wave(index);
                 }
                 if do_dislike {
@@ -6397,81 +6697,8 @@ impl YMusicCore {
         self.discord.set_track(&track, MprisStatus::Paused);
         self.lastfm.set_track(&track);
 
-        if let (Some(w), Some(api_fb)) = (wave.clone(), api.clone()) {
-            let cur_cid = track.composite_id();
-            let prev_cid = prev_track
-                .as_ref()
-                .filter(|t| t.id != track.id)
-                .map(|t| t.composite_id());
-            self.rt_handle.spawn(async move {
-                if let Some(prev_id) = prev_cid {
-                    let ev = if manual_skip { "skip" } else { "trackFinished" };
-                    api_fb
-                        .rotor_feedback(
-                            &w.session_id,
-                            &w.batch_id,
-                            ev,
-                            Some(&prev_id),
-                            Some(prev_played),
-                        )
-                        .await;
-                }
-                api_fb
-                    .rotor_feedback(
-                        &w.session_id,
-                        &w.batch_id,
-                        "trackStarted",
-                        Some(&cur_cid),
-                        None,
-                    )
-                    .await;
-            });
+        if wave {
             self.clone().maybe_extend_wave(index);
-        }
-
-        // Report final play-audio/plays for previous track (including My Wave!) and start event for new track
-        if let Some(api_scrobble) = api {
-            let prev_report = prev_track
-                .filter(|t| t.id != track.id && prev_played >= 5.0 && !prev_play_id.is_empty());
-            let cur_track_clone = track.clone();
-            let cur_play_id = play_id.clone();
-            self.rt_handle.spawn(async move {
-                if let Some(prev) = prev_report {
-                    let prev_cached = cache::is_track_cached(&prev.id);
-                    let eff_prev_from = if prev_from.is_empty() {
-                        "desktop_win-home-playlist_of_the_day-playlist-default"
-                    } else {
-                        prev_from.as_str()
-                    };
-                    api_scrobble
-                        .play_audio(
-                            uid,
-                            &prev,
-                            &prev_play_id,
-                            eff_prev_from,
-                            prev_cached,
-                            prev_played,
-                            prev_played,
-                            prev_ctx.as_deref(),
-                            prev_ctx_item.as_deref(),
-                        )
-                        .await;
-                }
-                let cur_cached = cache::is_track_cached(&cur_track_clone.id);
-                api_scrobble
-                    .play_audio(
-                        uid,
-                        &cur_track_clone,
-                        &cur_play_id,
-                        &cur_from,
-                        cur_cached,
-                        0.0,
-                        initial_pos,
-                        cur_ctx.as_deref(),
-                        cur_ctx_item.as_deref(),
-                    )
-                    .await;
-            });
         }
 
         if self.state.lock().slopless_enabled {
@@ -6704,7 +6931,8 @@ impl YMusicCore {
                 let mut st = this.state.lock();
                 let showing_wave = st.list.len() == st.queue.len()
                     && st.list.iter().zip(&st.queue).all(|(a, b)| a.id == b.id);
-                let known: HashSet<String> = st.queue.iter().map(|t| t.id.clone()).collect();
+                let mut known: HashSet<String> = st.queue.iter().map(|t| t.id.clone()).collect();
+                let mut renewed_origin = None;
                 let State {
                     wave,
                     queue,
@@ -6716,19 +6944,26 @@ impl YMusicCore {
                     return;
                 };
                 w.fetching_more = false;
+                let renewed = new_session_id.is_some();
                 if let Some(new_sid) = new_session_id {
                     w.session_id = new_sid;
+                    w.batch_id.clear();
                 }
                 resume = std::mem::take(&mut w.resume_on_load);
                 match batch_res {
                     Ok((batch_id, more)) => {
-                        if !batch_id.is_empty() {
-                            w.batch_id = batch_id;
-                        }
+                        w.batch_id = batch_id;
                         let fresh: Vec<Track> = more
                             .into_iter()
-                            .filter(|t| !known.contains(&t.id))
+                            .filter(|t| known.insert(t.id.clone()))
                             .collect();
+                        if renewed {
+                            renewed_origin = Some(WaveOrigin {
+                                session_id: w.session_id.clone(),
+                                batch_id: w.batch_id.clone(),
+                            });
+                        }
+                        w.remember_batch(&fresh);
                         if !fresh.is_empty() {
                             fresh_for_ai = fresh.clone();
                             w.tracks.extend(fresh.iter().cloned());
@@ -6754,6 +6989,20 @@ impl YMusicCore {
                     Err(e) => {
                         extend_error = Some(e);
                     }
+                }
+                if let Some(origin) = renewed_origin {
+                    this.enqueue_telemetry(
+                        &mut st,
+                        TelemetryWork::Rotor {
+                            api: api.clone(),
+                            origin,
+                            kind: "radioStarted",
+                            track: None,
+                            played: None,
+                            track_length: None,
+                            timestamp: SystemTime::now(),
+                        },
+                    );
                 }
             }
             if let Some((key, cached)) = wave_cache_update {
@@ -6782,6 +7031,44 @@ impl YMusicCore {
         let current = self.generation();
         match event {
             Event::Started(g) | Event::GaplessTransition(g) if g == current => {
+                {
+                    let mut st = self.state.lock();
+                    if st.generation != g {
+                        return;
+                    }
+                    let from_cache = st.playing_from_cache_gen == Some(g);
+                    let rotor = st
+                        .active_play
+                        .as_mut()
+                        .filter(|p| p.generation == g && !p.started)
+                        .map(|play| {
+                            play.started = true;
+                            play.event.started_at = SystemTime::now();
+                            play.event.from_cache = from_cache;
+                            (
+                                play.api.clone(),
+                                play.event.wave.clone(),
+                                play.event.track.composite_id(),
+                            )
+                        });
+                    if let Some((api, origin, track)) = rotor {
+                        if let (Some(api), Some(origin)) = (api, origin) {
+                            self.enqueue_telemetry(
+                                &mut st,
+                                TelemetryWork::Rotor {
+                                    api,
+                                    origin,
+                                    kind: "trackStarted",
+                                    track: Some(track),
+                                    played: None,
+                                    track_length: None,
+                                    timestamp: SystemTime::now(),
+                                },
+                            );
+                        }
+                        self.queue_play_event(&mut st, "in_progress");
+                    }
+                }
                 self.mpris.set_status(MprisStatus::Playing, 0.0);
                 self.discord.set_status(MprisStatus::Playing, 0.0);
                 self.lastfm.on_started();
@@ -6792,6 +7079,9 @@ impl YMusicCore {
                     st.position_secs = secs;
                     st.seek_target_secs = secs;
                     st.last_seek_time = Some(std::time::Instant::now());
+                    if let Some(play) = &mut st.active_play {
+                        play.clock.reanchor(secs);
+                    }
                 }
                 self.set_playing(true, false);
                 self.push_ynison_state(true);
@@ -6801,76 +7091,11 @@ impl YMusicCore {
                 secs,
                 paused,
             } if generation == current => {
-                let (local_record, server_scrobble) = {
+                let (duration, should_save, ignore_pos, state_changed, local_record) = {
                     let mut st = self.state.lock();
-                    let local_rec =
-                        if !paused && secs >= 5.0 && st.history_generation != Some(generation) {
-                            st.history_generation = Some(generation);
-                            current_track(&st).cloned()
-                        } else {
-                            None
-                        };
-                    let threshold = (st.duration_secs * 0.5).clamp(5.0, 30.0);
-                    let srv = if !paused
-                        && secs >= threshold
-                        && !st.play_scrobbled
-                        && !st.current_play_id.is_empty()
-                    {
-                        st.play_scrobbled = true;
-                        let from = st.current_play_from.clone();
-                        let ctx = st.current_play_context.clone();
-                        let ctx_item = st.current_play_context_item.clone();
-                        current_track(&st).cloned().map(|t| {
-                            (
-                                t,
-                                st.api.clone(),
-                                st.uid,
-                                st.current_play_id.clone(),
-                                from,
-                                ctx,
-                                ctx_item,
-                            )
-                        })
-                    } else {
-                        None
-                    };
-                    (local_rec, srv)
-                };
-                if let Some(track) = local_record {
-                    let this = self.clone();
-                    self.rt_handle.spawn(async move {
-                        match tokio::task::spawn_blocking(move || crate::history::record(track))
-                            .await
-                        {
-                            Ok(Ok(tracks)) => this.send_history_tracks(tracks),
-                            _ => this.error("Не удалось сохранить историю прослушивания"),
-                        }
-                    });
-                }
-                if let Some((track, Some(api), uid, play_id, from, ctx, ctx_item)) = server_scrobble {
-                    let from_cache = cache::is_track_cached(&track.id);
-                    self.rt_handle.spawn(async move {
-                        let eff_from = if from.is_empty() {
-                            "desktop_win-home-playlist_of_the_day-playlist-default"
-                        } else {
-                            from.as_str()
-                        };
-                        api.play_audio(
-                            uid,
-                            &track,
-                            &play_id,
-                            eff_from,
-                            from_cache,
-                            secs,
-                            secs,
-                            ctx.as_deref(),
-                            ctx_item.as_deref(),
-                        )
-                        .await;
-                    });
-                }
-                let (duration, should_save, ignore_pos, state_changed) = {
-                    let mut st = self.state.lock();
+                    if st.generation != generation {
+                        return;
+                    }
                     let ignore_pos = if let Some(seek_time) = st.last_seek_time {
                         if seek_time.elapsed() < Duration::from_millis(350) {
                             (secs - st.seek_target_secs).abs() > 1.5
@@ -6881,7 +7106,36 @@ impl YMusicCore {
                     } else {
                         false
                     };
-
+                    let duration = st.duration_secs;
+                    let speed = st.playback_speed;
+                    let mut progress_report = false;
+                    let should_record = st.history_generation != Some(generation);
+                    let mut played_track = None;
+                    if !ignore_pos
+                        && let Some(play) = st
+                            .active_play
+                            .as_mut()
+                            .filter(|p| p.started && p.generation == generation)
+                    {
+                        play.clock.observe(Instant::now(), secs, paused, speed);
+                        if should_record && play.clock.played >= 5.0 {
+                            played_track = Some(play.event.track.clone());
+                        }
+                        if play.clock.played >= 30.0 && !play.progress_enqueued {
+                            play.progress_enqueued = true;
+                            progress_report = true;
+                        }
+                    }
+                    if progress_report {
+                        self.queue_play_event(&mut st, "in_progress");
+                    }
+                    let local_record =
+                        if st.history_generation != Some(generation) && played_track.is_some() {
+                            st.history_generation = Some(generation);
+                            played_track
+                        } else {
+                            None
+                        };
                     if !ignore_pos {
                         st.position_secs = secs;
                     }
@@ -6894,12 +7148,24 @@ impl YMusicCore {
                     let state_changed = st.playing == paused;
                     st.playing = !paused;
                     (
-                        st.duration_secs,
+                        duration,
                         should_save && !ignore_pos,
                         ignore_pos,
                         state_changed,
+                        local_record,
                     )
                 };
+                if let Some(track) = local_record {
+                    let this = self.clone();
+                    self.rt_handle.spawn(async move {
+                        match tokio::task::spawn_blocking(move || crate::history::record(track))
+                            .await
+                        {
+                            Ok(Ok(tracks)) => this.send_history_tracks(tracks),
+                            _ => this.error("Не удалось сохранить историю прослушивания"),
+                        }
+                    });
+                }
                 if state_changed {
                     self.send_playback_state(false);
                     self.push_ynison_state(!paused);
@@ -6966,52 +7232,14 @@ impl YMusicCore {
                 );
             }
             Event::Ended(g) if g == current => {
-                let (repeat_mode, cur, ended_report) = {
+                let (repeat_mode, cur) = {
                     let mut st = self.state.lock();
-                    let rep = if !st.current_play_id.is_empty() && st.duration_secs >= 5.0 {
-                        let play_id = std::mem::take(&mut st.current_play_id);
-                        let from = std::mem::take(&mut st.current_play_from);
-                        let ctx = st.current_play_context.take();
-                        let ctx_item = st.current_play_context_item.take();
-                        current_track(&st).cloned().map(|t| {
-                            (
-                                t,
-                                st.api.clone(),
-                                st.uid,
-                                play_id,
-                                st.duration_secs,
-                                from,
-                                ctx,
-                                ctx_item,
-                            )
-                        })
-                    } else {
-                        None
-                    };
-                    (st.repeat_mode, st.current, rep)
+                    if st.generation != g {
+                        return;
+                    }
+                    self.finish_current_telemetry(&mut st, "finish");
+                    (st.repeat_mode, st.current)
                 };
-                if let Some((track, Some(api), uid, play_id, dur, from, ctx, ctx_item)) = ended_report {
-                    let from_cache = cache::is_track_cached(&track.id);
-                    self.rt_handle.spawn(async move {
-                        let eff_from = if from.is_empty() {
-                            "desktop_win-home-playlist_of_the_day-playlist-default"
-                        } else {
-                            from.as_str()
-                        };
-                        api.play_audio(
-                            uid,
-                            &track,
-                            &play_id,
-                            eff_from,
-                            from_cache,
-                            dur,
-                            dur,
-                            ctx.as_deref(),
-                            ctx_item.as_deref(),
-                        )
-                        .await;
-                    });
-                }
                 if repeat_mode == 2
                     && let Some(cur_idx) = cur
                 {
@@ -7029,8 +7257,11 @@ impl YMusicCore {
                             st.playing_from_cache_gen = None;
                             st.current.and_then(|idx| {
                                 let tid = st.queue.get(idx)?.id.clone();
-                                (!cache::is_offline(&tid) && st.api.is_some())
-                                    .then_some((idx, tid, st.position_secs))
+                                (!cache::is_offline(&tid) && st.api.is_some()).then_some((
+                                    idx,
+                                    tid,
+                                    st.position_secs,
+                                ))
                             })
                         } else {
                             None
@@ -7051,6 +7282,7 @@ impl YMusicCore {
                 self.lastfm.set_stopped();
                 {
                     let mut st = self.state.lock();
+                    self.finish_current_telemetry(&mut st, "other_track");
                     st.audio_started = false;
                     st.playing_from_cache_gen = None;
                 }
@@ -7186,6 +7418,9 @@ impl YMusicCore {
                 st.position_secs = secs;
                 st.seek_target_secs = secs;
                 st.last_seek_time = Some(std::time::Instant::now());
+                if let Some(play) = &mut st.active_play {
+                    play.clock.reanchor(secs);
+                }
             }
             if started {
                 self.audio.seek(secs);
@@ -7264,6 +7499,7 @@ impl YMusicCore {
             session_id: w.session_id.clone(),
             batch_id: w.batch_id.clone(),
             tracks: w.tracks.clone(),
+            origins: w.origins.clone(),
         });
         Some(config::SavedSession {
             queue: st.queue.clone(),
@@ -7351,6 +7587,7 @@ impl YMusicCore {
                     session_id: w.session_id,
                     batch_id: w.batch_id,
                     tracks: w.tracks,
+                    origins: w.origins,
                     fetching_more: false,
                     resume_on_load: false,
                 });
@@ -7433,6 +7670,7 @@ impl YMusicCore {
                 self.audio.stop();
                 {
                     let mut st = self.state.lock();
+                    self.finish_current_telemetry(&mut st, "other_track");
                     st.audio_started = false;
                     st.generation += 1;
                 }
@@ -7443,8 +7681,21 @@ impl YMusicCore {
             }
             MprisAction::Next => self.step(1, true),
             MprisAction::Prev => self.step(-1, true),
-            MprisAction::SeekRelative(delta) => self.audio.seek_relative(delta),
-            MprisAction::SeekAbsolute(secs) => self.audio.seek(secs),
+            MprisAction::SeekRelative(delta) => {
+                let (pos, dur) = {
+                    let st = self.state.lock();
+                    (st.position_secs, st.duration_secs)
+                };
+                if dur > 0.0 {
+                    self.seek(((pos + delta) / dur) as f32);
+                }
+            }
+            MprisAction::SeekAbsolute(secs) => {
+                let dur = self.state.lock().duration_secs;
+                if dur > 0.0 {
+                    self.seek((secs / dur) as f32);
+                }
+            }
             MprisAction::SetVolume(v) => self.set_volume(v),
             MprisAction::Quit => {}
         }
@@ -7495,6 +7746,7 @@ impl YMusicCore {
             };
             let dur = t.duration_ms as f64 / 1000.0;
             let clamped = pos_secs.clamp(0.0, dur.max(0.0));
+            self.finish_current_telemetry(&mut st, "other_track");
             st.current = Some(index);
             st.generation += 1;
             st.audio_started = false;
@@ -7672,6 +7924,9 @@ impl YMusicCore {
                                     st.position_secs = clamped;
                                     st.seek_target_secs = clamped;
                                     st.last_seek_time = Some(std::time::Instant::now());
+                                    if let Some(play) = &mut st.active_play {
+                                        play.clock.reanchor(clamped);
+                                    }
                                 }
                                 if started {
                                     self.audio.seek(clamped);
@@ -7699,6 +7954,7 @@ impl YMusicCore {
                     self.audio.stop();
                     {
                         let mut st = self.state.lock();
+                        self.finish_current_telemetry(&mut st, "other_track");
                         st.queue.clear();
                         st.current = None;
                         st.audio_started = false;

@@ -472,6 +472,8 @@ pub struct SavedWaveState {
     pub batch_id: String,
     pub tracks: Vec<Track>,
     #[serde(default)]
+    pub origins: std::collections::HashMap<String, crate::telemetry::WaveOrigin>,
+    #[serde(default)]
     pub filters: Vec<String>,
     #[serde(default)]
     pub selected: std::collections::HashMap<String, String>,
