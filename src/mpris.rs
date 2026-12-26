@@ -1,8 +1,8 @@
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use parking_lot::Mutex;
 #[cfg(target_os = "linux")]
 use std::collections::HashMap;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::sync::Arc;
 
 use tokio::runtime::Handle;
@@ -377,10 +377,9 @@ mod win_smtc {
                 let _ = updater.SetType(MediaPlaybackType::Music);
                 if let Ok(music) = updater.MusicProperties() {
                     let _ = music.SetTitle(&HSTRING::from(&meta.title));
-                    let _ = music.SetArtist(&HSTRING::from(&meta.artist));
-                    let _ = music.SetAlbumTitle(&HSTRING::from(&meta.album));
+                    let _ = music.SetArtist(&HSTRING::from(&meta.artists));
                 }
-                if let Some(ref url) = meta.art_url
+                if let Some(ref url) = meta.cover_url
                     && let Ok(uri) = Uri::CreateUri(&HSTRING::from(url))
                     && let Ok(thumb) = RandomAccessStreamReference::CreateFromUri(&uri)
                 {
