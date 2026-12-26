@@ -61,6 +61,8 @@ pub struct PlayEvent {
     pub play_id: String,
     pub from: String,
     pub from_cache: bool,
+    pub seek: bool,
+    pub pause: bool,
     pub context: Option<String>,
     pub context_item: Option<String>,
     pub wave: Option<WaveOrigin>,
@@ -93,7 +95,18 @@ impl ActivePlay {
     }
 }
 
+pub type BatchReceiver =
+    tokio::sync::oneshot::Receiver<anyhow::Result<crate::api::RotorTracksBatch>>;
+
 pub enum Work {
+    WaveSkip {
+        api: Api,
+        origin: WaveOrigin,
+        queue: [String; 2],
+        played: f64,
+        timestamp: SystemTime,
+        reply: tokio::sync::oneshot::Sender<anyhow::Result<crate::api::RotorTracksBatch>>,
+    },
     Play(Api, Box<PlayEvent>),
     Rotor {
         api: Api,
@@ -114,6 +127,21 @@ impl Work {
             Self::Play(api, event) => api.report_play(&event).await.with_context(|| {
                 format!("playback telemetry ({} {})", event.track.id, event.reason)
             }),
+            Self::WaveSkip {
+                api,
+                origin,
+                queue,
+                played,
+                timestamp,
+                reply,
+            } => {
+                let result = api.rotor_skip(&origin, &queue, played, timestamp).await;
+                // The queue may already have enough tracks, but the skip must still be sent.
+                if let Err(Err(err)) = reply.send(result) {
+                    return Err(err.context("wave skip"));
+                }
+                Ok(())
+            }
             Self::Rotor {
                 api,
                 origin,

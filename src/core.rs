@@ -759,7 +759,7 @@ fn current_track(st: &State) -> Option<&Track> {
 fn resolve_play_context(st: &State) -> (String, Option<String>, Option<String>) {
     if let Some(w) = &st.wave {
         return (
-            "desktop_win-home-radio-default".to_string(),
+            api::WAVE_FROM.to_string(),
             Some("radio".to_string()),
             Some(
                 std::iter::once(w.seed.as_str())
@@ -1007,6 +1007,15 @@ mod queue_tests {
 
     #[test]
     fn actual_start_and_finish_are_ordered_and_keep_original_wave_origin() {
+        check_wave_transition(false);
+    }
+
+    #[test]
+    fn wave_skip_queues_one_batch_then_play_without_separate_feedback() {
+        check_wave_transition(true);
+    }
+
+    fn check_wave_transition(same_session: bool) {
         let rt = shared_test_rt_handle();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TelemetryWork>();
         let api = Api::new(api::http_client(), "fixture-not-a-real-token".into());
@@ -1024,6 +1033,8 @@ mod queue_tests {
                 play_id: "p".into(),
                 from: "test".into(),
                 from_cache: false,
+                seek: false,
+                pause: false,
                 context: Some("radio".into()),
                 context_item: None,
                 wave: Some(origin.clone()),
@@ -1102,31 +1113,78 @@ mod queue_tests {
         };
         assert_eq!(started.total_played, 0.0);
         assert!(started.from_cache);
+        assert!(!started.seek && !started.pause);
+        if same_session {
+            core.state.lock().duration_secs = 100.0;
+            core.seek(0.7);
+            for paused in [true, false] {
+                core.clone().on_audio(Event::Position {
+                    generation: 9,
+                    secs: 70.0,
+                    paused,
+                });
+            }
+        }
         assert!(rx.try_recv().is_err());
         {
             let mut st = core.state.lock();
             let play = st.active_play.as_mut().unwrap();
             play.clock.played = 12.0;
             play.clock.position = 70.0;
-            // queue can be replaced independently from the active event.
-            st.queue.clear();
-            st.wave = None;
-            core.finish_current_telemetry(&mut st, "skip");
+            if same_session {
+                let next = self::track("next");
+                st.wave = Some(WaveState {
+                    seed: "user:onyourwave".into(),
+                    title: "Wave".into(),
+                    session_id: origin.session_id.clone(),
+                    batch_id: "newer".into(),
+                    tracks: vec![],
+                    origins: HashMap::new(),
+                    filters: vec![],
+                    fetching_more: false,
+                    resume_on_load: false,
+                });
+                st.queue = vec![
+                    self::track("past"),
+                    track.clone(),
+                    next.clone(),
+                    self::track("later"),
+                ];
+                assert!(
+                    core.finish_for_transition(&mut st, "skip", Some(&next))
+                        .is_some()
+                );
+            } else {
+                st.queue.clear();
+                st.wave = None;
+                core.finish_current_telemetry(&mut st, "skip");
+            }
             core.finish_current_telemetry(&mut st, "skip");
         }
         match rx.try_recv().unwrap() {
+            TelemetryWork::WaveSkip {
+                origin: got,
+                queue,
+                played: 12.0,
+                ..
+            } if same_session => {
+                assert_eq!(got, origin);
+                assert_eq!(queue, ["fixture", "next"]);
+            }
             TelemetryWork::Rotor {
                 kind: "skip",
                 origin: got,
                 played: Some(12.0),
                 ..
-            } => assert_eq!(got, origin),
-            _ => panic!("expected skip with original batch"),
+            } if !same_session => assert_eq!(got, origin),
+            _ => panic!("expected exactly one skip with original batch"),
         }
         let ended = match rx.try_recv().unwrap() {
             TelemetryWork::Play(_, event) => event,
             _ => panic!("expected Play end"),
         };
+        assert_eq!(ended.seek, same_session);
+        assert_eq!(ended.pause, same_session);
         assert_eq!(ended.play_id, started.play_id);
         assert_eq!(ended.started_at, started.started_at);
         assert_eq!(ended.reason, "skip");
@@ -6242,35 +6300,68 @@ impl YMusicCore {
     }
 
     fn finish_current_telemetry(&self, st: &mut State, reason: &'static str) {
-        let Some(play) = st.active_play.take() else {
-            return;
-        };
+        self.finish_for_transition(st, reason, None);
+    }
+
+    fn finish_for_transition(
+        &self,
+        st: &mut State,
+        reason: &'static str,
+        next: Option<&Track>,
+    ) -> Option<crate::telemetry::BatchReceiver> {
+        let play = st.active_play.take()?;
+        let mut batch = None;
         if !play.started {
-            return;
+            return None;
         }
         let reason = play.finish_reason.unwrap_or(reason);
         if let Some(api) = play.api.clone() {
-            if let Some(origin) = play.event.wave.clone() {
-                self.enqueue_telemetry(
-                    st,
-                    TelemetryWork::Rotor {
-                        api: api.clone(),
-                        origin,
-                        kind: if reason == "finish" {
-                            "trackFinished"
-                        } else {
-                            "skip"
+            if let Some(origin) = play.event.wave.clone()
+                && reason != "dislike"
+            {
+                if reason == "skip"
+                    && let Some(next) = next
+                    && st
+                        .wave
+                        .as_ref()
+                        .is_some_and(|w| w.session_id == origin.session_id)
+                {
+                    let (reply, rx) = tokio::sync::oneshot::channel();
+                    self.enqueue_telemetry(
+                        st,
+                        TelemetryWork::WaveSkip {
+                            api: api.clone(),
+                            origin,
+                            queue: [play.event.track.composite_id(), next.composite_id()],
+                            played: play.clock.played,
+                            timestamp: SystemTime::now(),
+                            reply,
                         },
-                        track: Some(play.event.track.composite_id()),
-                        played: Some(play.clock.played),
-                        track_length: (reason == "finish")
-                            .then_some(play.event.track.duration_ms as f64 / 1000.0),
-                        timestamp: SystemTime::now(),
-                    },
-                );
+                    );
+                    batch = Some(rx);
+                } else {
+                    self.enqueue_telemetry(
+                        st,
+                        TelemetryWork::Rotor {
+                            api: api.clone(),
+                            origin,
+                            kind: if reason == "finish" {
+                                "trackFinished"
+                            } else {
+                                "skip"
+                            },
+                            track: Some(play.event.track.composite_id()),
+                            played: Some(play.clock.played),
+                            track_length: (reason == "finish")
+                                .then_some(play.event.track.duration_ms as f64 / 1000.0),
+                            timestamp: SystemTime::now(),
+                        },
+                    );
+                }
             }
             self.enqueue_telemetry(st, TelemetryWork::Play(api, Box::new(play.report(reason))));
         }
+        batch
     }
 
     pub fn play_index(self: Arc<Self>, index: usize, manual_skip: bool) {
@@ -6281,6 +6372,7 @@ impl YMusicCore {
         let (
             track,
             upcoming_track_ids,
+            skip_batch,
             generation,
             api,
             current_idx,
@@ -6301,9 +6393,10 @@ impl YMusicCore {
             let track = apply_mod_track_override(&raw_track);
             let api = st.api.clone();
             let uid = st.uid;
-            self.finish_current_telemetry(
+            let skip_batch = self.finish_for_transition(
                 &mut st,
                 if manual_skip { "skip" } else { "other_track" },
+                Some(&raw_track),
             );
             let origin = st.wave.as_ref().and_then(|w| w.origin_for(&raw_track));
             let (cur_from, cur_ctx, cur_ctx_item) = resolve_play_context(&st);
@@ -6347,6 +6440,8 @@ impl YMusicCore {
                     play_id,
                     from: cur_from,
                     from_cache: false,
+                    seek: false,
+                    pause: false,
                     context: cur_ctx,
                     context_item: cur_ctx_item,
                     wave: origin,
@@ -6374,6 +6469,7 @@ impl YMusicCore {
             (
                 track,
                 upcoming_track_ids,
+                skip_batch,
                 st.generation,
                 api,
                 current_list_index(&st),
@@ -6406,7 +6502,7 @@ impl YMusicCore {
                     }
                 }
                 if wave {
-                    self.clone().maybe_extend_wave(index);
+                    self.clone().extend_wave(index, skip_batch);
                 }
                 if do_dislike {
                     self.notify(format!("ИИ-трек «{}» дизлайкнут и пропущен", track.title));
@@ -6698,7 +6794,7 @@ impl YMusicCore {
         self.lastfm.set_track(&track);
 
         if wave {
-            self.clone().maybe_extend_wave(index);
+            self.clone().extend_wave(index, skip_batch);
         }
 
         if self.state.lock().slopless_enabled {
@@ -6884,11 +6980,27 @@ impl YMusicCore {
     }
 
     pub fn maybe_extend_wave(self: Arc<Self>, current_index: usize) {
+        self.extend_wave(current_index, None);
+    }
+
+    fn extend_wave(
+        self: Arc<Self>,
+        current_index: usize,
+        skip_batch: Option<crate::telemetry::BatchReceiver>,
+    ) {
         let (api, session_id, seed, filters, queue_ids) = {
             let mut st = self.state.lock();
             let len = st.queue.len();
             let Some(api) = st.api.clone() else { return };
-            let queue_ids: Vec<String> = st.queue.iter().map(Track::composite_id).collect();
+            if st.current != Some(current_index) || current_index >= len {
+                return;
+            }
+            // Rotor needs only the transition, not the accumulated wave history.
+            let queue_ids: Vec<String> = st.queue[current_index.saturating_sub(1)..]
+                .iter()
+                .take(2)
+                .map(Track::composite_id)
+                .collect();
             let Some(w) = &mut st.wave else { return };
             if w.fetching_more || current_index + 3 < len {
                 return;
@@ -6905,7 +7017,12 @@ impl YMusicCore {
 
         let this = self.clone();
         self.rt_handle.spawn(async move {
-            let res = api.rotor_session_tracks(&session_id, &queue_ids).await;
+            let res = match skip_batch {
+                Some(rx) => rx
+                    .await
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("wave worker stopped"))),
+                None => api.rotor_session_tracks(&session_id, &queue_ids).await,
+            };
             let (new_session_id, batch_res) = match res {
                 Ok(batch) if batch.unknown_session => {
                     let mut seeds = vec![seed.clone()];
@@ -7117,6 +7234,7 @@ impl YMusicCore {
                             .as_mut()
                             .filter(|p| p.started && p.generation == generation)
                     {
+                        play.event.pause |= paused;
                         play.clock.observe(Instant::now(), secs, paused, speed);
                         if should_record && play.clock.played >= 5.0 {
                             played_track = Some(play.event.track.clone());
@@ -7419,6 +7537,7 @@ impl YMusicCore {
                 st.seek_target_secs = secs;
                 st.last_seek_time = Some(std::time::Instant::now());
                 if let Some(play) = &mut st.active_play {
+                    play.event.seek = true;
                     play.clock.reanchor(secs);
                 }
             }
