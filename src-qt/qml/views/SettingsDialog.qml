@@ -66,14 +66,14 @@ FocusScope {
     }
 
     readonly property var filteredSearchResults: {
-        const q = root.searchQuery.trim().toLowerCase();
+        const q = root.searchQuery.trim().toLowerCase().replace(/ё/g, "е");
         if (q.length === 0) return [];
         const tokens = q.split(/\s+/).filter(t => t.length > 0);
         const items = pages.searchIndex || [];
         const out = [];
         for (let i = 0; i < items.length; ++i) {
             const item = items[i];
-            const hay = ((item.title || "") + " " + (item.section || "") + " " + (item.category || "") + " " + (item.keywords || "")).toLowerCase();
+            const hay = ((item.title || "") + " " + (item.section || "") + " " + (item.category || "") + " " + (item.keywords || "")).toLowerCase().replace(/ё/g, "е");
             let matched = true;
             for (let k = 0; k < tokens.length; ++k) {
                 if (hay.indexOf(tokens[k]) === -1) {
@@ -549,7 +549,7 @@ FocusScope {
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             visible: searchInput.text.length === 0
-                                            text: qsTr("Поиск настроек… (Ctrl+F)")
+                                            text: qsTr("Поиск настроек")
                                             elide: Text.ElideRight
                                             font.pixelSize: Appearance.fontSize.smaller
                                             color: Appearance.colors.onSurfaceVariant
@@ -569,6 +569,10 @@ FocusScope {
                                             selectByMouse: true
                                             text: root.searchQuery
                                             onTextEdited: root.searchQuery = text
+                                            onAccepted: {
+                                                const first = root.filteredSearchResults[0];
+                                                if (first) root.jumpToSection(first.page, first.sectionId);
+                                            }
                                         }
                                     }
 
@@ -658,7 +662,7 @@ FocusScope {
 
                             StyledText {
                                 visible: root.filteredSearchResults.length > 0
-                                text: qsTr("Найдено параметров: ") + root.filteredSearchResults.length
+                                text: qsTr("Результатов: ") + root.filteredSearchResults.length
                                 font.pixelSize: Appearance.fontSize.smaller
                                 color: Appearance.colors.onSurfaceVariant
                                 leftPadding: 4
@@ -669,7 +673,7 @@ FocusScope {
                                 visible: root.filteredSearchResults.length === 0
                                 symbol: "search_off"
                                 title: qsTr("Ничего не найдено")
-                                description: qsTr("Попробуйте другой запрос: тема, звук, клавиши, кэш, шрифт, трей")
+                                description: qsTr("Попробуйте одно слово, например «звук» или «кэш».")
                             }
 
                             Repeater {

@@ -778,7 +778,7 @@ ApplicationWindow {
                         }
                         StyledText {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: Backend.page === 1 ? "Настраиваем Мою волну…" : "Загрузка треков…"
+                            text: Backend.page === 1 ? "Подбираем треки…" : "Загрузка треков…"
                             font.pixelSize: Appearance.fontSize.large
                             font.weight: Font.DemiBold
                         }

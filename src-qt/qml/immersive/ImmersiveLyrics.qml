@@ -19,14 +19,12 @@
 
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Effects
 import ymusic.ui
 
 Item {
     id: root
 
     property MaterialScheme scheme: PlayerStyle.darkScheme
-    readonly property color glow: Qt.rgba(PlayerStyle.primary.r, PlayerStyle.primary.g, PlayerStyle.primary.b, 0.5)
     readonly property bool hasLyrics: UiState.lyricsLines && UiState.lyricsLines.length > 0
 
     onVisibleChanged: {
@@ -37,33 +35,6 @@ Item {
         } else {
             Qt.callLater(list.follow, false)
         }
-    }
-
-    Column {
-        anchors.centerIn: parent
-        Reveal.shown: UiState.lyricsLoading
-        spacing: 14
-
-        LoadingSpinner {
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: 36
-            height: 36
-            color: root.scheme.primary
-            trackColor: Qt.rgba(1, 1, 1, 0.12)
-        }
-        StyledText {
-            text: "Загружаем текст…"
-            color: Qt.rgba(1, 1, 1, 0.7)
-        }
-    }
-
-    EmptyState {
-        anchors.centerIn: parent
-        Reveal.shown: !UiState.lyricsLoading && !root.hasLyrics
-        scheme: root.scheme
-        symbol: "lyrics"
-        title: "Текст недоступен"
-        description: UiState.lyricsMessage.length > 0 ? UiState.lyricsMessage : "Для этого трека текст пока не найден"
     }
 
     ModSlotHost {
@@ -451,19 +422,7 @@ Item {
             }
 
             Item {
-                id: glowWrap
                 anchors.fill: parent
-
-                layer.enabled: !Appearance.performanceMode && line.glowStrength > 0.01
-                layer.effect: MultiEffect {
-                    shadowEnabled: true
-                    shadowColor: root.glow
-                    shadowOpacity: line.glowStrength
-                    shadowBlur: 1
-                    blurMax: 24
-                    shadowHorizontalOffset: 0
-                    shadowVerticalOffset: 0
-                }
 
                 Column {
                     anchors.left: parent.left

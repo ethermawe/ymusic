@@ -651,11 +651,21 @@ MaterialScheme::Roles Theme::rolesFromSeed(QColor seed, bool dark, const QString
     return MaterialScheme::fromDynamicScheme(SchemeTonalSpot(hct, dark, 0.0));
 }
 
+bool Theme::supportsInterfaceFont(const QString &family) const
+{
+    if (family.isEmpty() || family.startsWith(u'.') || family.startsWith(u'@')
+        || !QFontDatabase::isSmoothlyScalable(family)) {
+        return false;
+    }
+    const auto scripts = QFontDatabase::writingSystems(family);
+    return scripts.contains(QFontDatabase::Latin) && scripts.contains(QFontDatabase::Cyrillic);
+}
+
 QStringList Theme::availableFonts() const
 {
     QStringList list;
     for (const QString &family : QFontDatabase::families()) {
-        if (!family.isEmpty() && !family.startsWith(u'.')) {
+        if (supportsInterfaceFont(family)) {
             list.append(family);
         }
     }

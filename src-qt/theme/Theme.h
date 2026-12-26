@@ -73,6 +73,7 @@ public:
 
     Q_INVOKABLE QList<ymusic::ThemeOption> themeOptions(bool dark) const;
     Q_INVOKABLE void refreshSystemScheme();
+    Q_INVOKABLE bool supportsInterfaceFont(const QString &family) const;
     Q_INVOKABLE QStringList availableFonts() const;
     Q_INVOKABLE void selectPreset(const QString &presetId);
     Q_INVOKABLE QVariantMap saveUserTheme(const QString &name);

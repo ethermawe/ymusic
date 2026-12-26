@@ -1053,7 +1053,7 @@ FocusScope {
                     LoadingSpinner { anchors.horizontalCenter: parent.horizontalCenter }
                     StyledText {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: "Настраиваем Мою волну…"
+                        text: "Подбираем треки…"
                         color: Appearance.colors.onSurfaceVariant
                     }
                 }
@@ -1310,7 +1310,7 @@ FocusScope {
                             StyledText {
                                 width: parent.width
                                 horizontalAlignment: Text.AlignHCenter
-                                text: root.applying ? "Настраиваем поток…"
+                                text: root.applying ? "Подбираем треки…"
                                     : (root.wavePlaying ? "В эфире"
                                     : (root.inWave ? "На паузе" : "Запустить поток"))
                                 font.pixelSize: Appearance.fontSize.smaller
@@ -1423,7 +1423,7 @@ FocusScope {
                             size: 38
                             iconSize: 18
                             symbol: "refresh"
-                            tooltip: "Обновить колесо волны"
+                            tooltip: "Обновить подборки"
                             enabled: !root.fetching && !root.applying
                             onClicked: root.reload()
                         }
@@ -1618,7 +1618,7 @@ FocusScope {
                 }
                 StyledText {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: "Загружаем колесо…"
+                    text: "Загрузка подборок…"
                     font.pixelSize: Appearance.fontSize.smaller
                     color: Appearance.colors.onSurfaceVariant
                 }
@@ -1697,7 +1697,7 @@ FocusScope {
                         StyledText {
                             Layout.fillWidth: true
                             elide: Text.ElideRight
-                            text: "Выберите настроение, характер или язык потока"
+                            text: "Выберите настроение, характер музыки или язык песен"
                             font.pixelSize: Appearance.fontSize.smaller
                             color: Appearance.colors.onSurfaceVariant
                         }
@@ -1918,7 +1918,7 @@ FocusScope {
                         variant: TextButton.Filled
                         wavy: applyWaveButton.enabled
                         symbol: "my_wave"
-                        text: root.applying ? "Настраиваем…" : "Поймать волну"
+                        text: root.applying ? "Настраиваем…" : "Применить"
                         enabled: !root.applying && !root.fetching
                         onClicked: {
                             root.applying = true;

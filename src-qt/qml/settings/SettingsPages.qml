@@ -57,34 +57,34 @@ Item {
     readonly property var pageAnchors: [
         [
             { id: "appearance_colors", title: "Цвета и тема" },
-            { id: "appearance_type", title: "Типографика и масштаб" },
+            { id: "appearance_type", title: "Шрифт и масштаб" },
             { id: "appearance_themes", title: "Мои темы" },
             { id: "appearance_ui", title: "Интерфейс" }
         ],
         [
-            { id: "player_immersive", title: "Иммерсивный плеер" },
-            { id: "player_visualizer", title: "Аудиовизуализация" },
+            { id: "player_immersive", title: "Полноэкранный плеер" },
+            { id: "player_visualizer", title: "Визуализатор" },
             { id: "player_wave", title: "Моя волна" }
         ],
         [
-            { id: "audio_stream", title: "Аудиопоток" },
-            { id: "audio_ai", title: "AI треки" }
+            { id: "audio_stream", title: "Воспроизведение" },
+            { id: "audio_ai", title: "Музыка от ИИ" }
         ],
         [
             { id: "controls_motion", title: "Анимации" },
-            { id: "controls_input", title: "Управление" },
+            { id: "controls_input", title: "Прокрутка и громкость" },
             { id: "controls_hotkeys", title: "Горячие клавиши" }
         ],
         [
-            { id: "int_discord", title: "Discord RPC" },
-            { id: "int_lyrics", title: "Тексты и LRCLIB" },
+            { id: "int_discord", title: "Discord" },
+            { id: "int_lyrics", title: "Тексты песен" },
             { id: "int_lastfm", title: "Last.fm" },
-            { id: "int_ynison", title: "Ynison" }
+            { id: "int_ynison", title: "Устройства" }
         ],
         [
-            { id: "mods_system", title: "Система модов" },
-            { id: "mods_installed", title: "Установленные" },
-            { id: "mods_console", title: "Консоль" }
+            { id: "mods_system", title: "Настройки модов" },
+            { id: "mods_installed", title: "Установленные моды" },
+            { id: "mods_console", title: "Консоль модов" }
         ],
         [
             { id: "sys_window", title: "Запуск и окно" },
@@ -98,61 +98,64 @@ Item {
 
     readonly property var searchIndex: [
         // Page 0: Оформление
-        { page: 0, category: "Оформление", sectionId: "appearance_colors", section: "Цвета и тема", title: "Режим темы (система / светлая / тёмная)", keywords: "theme dark light auto оформление палитра цвета" },
-        { page: 0, category: "Оформление", sectionId: "appearance_colors", section: "Цвета и тема", title: "Пресет палитры и акцентный цвет Material 3", keywords: "accent color matugen custom hex scheme m3" },
+        { page: 0, category: "Оформление", sectionId: "appearance_colors", section: "Цвета и тема", title: "Режим темы", keywords: "theme dark light auto оформление палитра цвета система светлая тёмная" },
+        { page: 0, category: "Оформление", sectionId: "appearance_colors", section: "Цвета и тема", title: "Палитра и акцентный цвет", keywords: "accent color matugen custom hex scheme m3 Пресет палитры Material" },
         { page: 0, category: "Оформление", sectionId: "appearance_colors", section: "Цвета и тема", title: "Декоративные стикеры на фоне", keywords: "stickers shapes стикеры фигуры фон" },
-        { page: 0, category: "Оформление", sectionId: "appearance_type", section: "Типографика и масштаб", title: "Шрифт интерфейса", keywords: "font family типографика шрифты" },
-        { page: 0, category: "Оформление", sectionId: "appearance_type", section: "Типографика и масштаб", title: "Скругление углов", keywords: "rounding radius corners острые мягкие" },
-        { page: 0, category: "Оформление", sectionId: "appearance_type", section: "Типографика и масштаб", title: "Масштаб интерфейса (Zoom)", keywords: "zoom scale dpi размер интерфейса" },
-        { page: 0, category: "Оформление", sectionId: "appearance_themes", section: "Пользовательские темы", title: "Сохранение, экспорт и импорт темы (.ymtheme)", keywords: "ymtheme json export import reset сброс темы" },
-        { page: 0, category: "Оформление", sectionId: "appearance_ui", section: "Интерфейс и обложки", title: "Загружать обложки треков и коллекций", keywords: "covers artwork обложки картинки" },
-        { page: 0, category: "Оформление", sectionId: "appearance_ui", section: "Интерфейс и обложки", title: "Минимализм (без декоративных фигур)", keywords: "noShapes shapes минимализм фигуры" },
-        { page: 0, category: "Оформление", sectionId: "appearance_ui", section: "Интерфейс и обложки", title: "Сглаживание иконок", keywords: "antialiasing icons иконки" },
-        { page: 0, category: "Оформление", sectionId: "appearance_ui", section: "Интерфейс и обложки", title: "Компактная боковая панель", keywords: "sidebar collapsed панель меню" },
-        { page: 0, category: "Оформление", sectionId: "appearance_ui", section: "Интерфейс и обложки", title: "Скрывать нижний плеер при прокрутке", keywords: "playerbar autohide scroll скрытие плеера" },
+        { page: 0, category: "Оформление", sectionId: "appearance_type", section: "Шрифт и масштаб", title: "Шрифт интерфейса", keywords: "font family типографика шрифты" },
+        { page: 0, category: "Оформление", sectionId: "appearance_type", section: "Шрифт и масштаб", title: "Скругление углов", keywords: "rounding radius corners острые мягкие Типографика" },
+        { page: 0, category: "Оформление", sectionId: "appearance_type", section: "Шрифт и масштаб", title: "Масштаб интерфейса", keywords: "zoom scale dpi размер интерфейса Типографика" },
+        { page: 0, category: "Оформление", sectionId: "appearance_themes", section: "Мои темы", title: "Сохранение, экспорт и импорт темы", keywords: "ymtheme json export import reset сброс темы Пользовательские .ymtheme" },
+        { page: 0, category: "Оформление", sectionId: "appearance_ui", section: "Интерфейс", title: "Загружать обложки треков и коллекций", keywords: "covers artwork обложки картинки" },
+        { page: 0, category: "Оформление", sectionId: "appearance_ui", section: "Интерфейс", title: "Скрыть декоративные фигуры", keywords: "noShapes shapes минимализм фигуры обложки без декоративных" },
+        { page: 0, category: "Оформление", sectionId: "appearance_ui", section: "Интерфейс", title: "Сглаживание иконок", keywords: "antialiasing icons иконки обложки" },
+        { page: 0, category: "Оформление", sectionId: "appearance_ui", section: "Интерфейс", title: "Компактная боковая панель", keywords: "sidebar collapsed панель меню обложки" },
+        { page: 0, category: "Оформление", sectionId: "appearance_ui", section: "Интерфейс", title: "Скрывать нижний плеер при прокрутке", keywords: "playerbar autohide scroll скрытие плеера обложки" },
 
         // Page 1: Плеер и фон
-        { page: 1, category: "Плеер и фон", sectionId: "player_immersive", section: "Иммерсивный плеер", title: "Боковая панель по умолчанию (обложка / текст / очередь)", keywords: "immersive lyrics queue panel полноэкранный" },
-        { page: 1, category: "Плеер и фон", sectionId: "player_immersive", section: "Иммерсивный плеер", title: "Круглая обложка в полном экране", keywords: "round artwork circle круг" },
-        { page: 1, category: "Плеер и фон", sectionId: "player_immersive", section: "Иммерсивный плеер", title: "Живой фон, размытие и реакция на бас", keywords: "living backdrop blur reactivity фон размытие" },
-        { page: 1, category: "Плеер и фон", sectionId: "player_visualizer", section: "Аудиовизуализация", title: "Визуализатор спектра, стиль, форма и чувствительность", keywords: "visualizer bars wave spectrum эквалайзер спектр" },
-        { page: 1, category: "Плеер и фон", sectionId: "player_wave", section: "Экран «Моя волна»", title: "Кольцевой визуализатор, аврора, сфера и пульсация", keywords: "wave aurora orb squiggle моя волна сфера аврора" },
+        { page: 1, category: "Плеер и фон", sectionId: "player_immersive", section: "Полноэкранный плеер", title: "Боковая панель по умолчанию", keywords: "immersive lyrics queue panel полноэкранный Иммерсивный обложка текст очередь" },
+        { page: 1, category: "Плеер и фон", sectionId: "player_immersive", section: "Полноэкранный плеер", title: "Круглая обложка", keywords: "round artwork circle круг Иммерсивный" },
+        { page: 1, category: "Плеер и фон", sectionId: "player_immersive", section: "Полноэкранный плеер", title: "Живой фон, размытие и реакция на бас", keywords: "living backdrop blur reactivity фон размытие Иммерсивный" },
+        { page: 1, category: "Плеер и фон", sectionId: "player_visualizer", section: "Визуализатор", title: "Визуализатор спектра, стиль, форма и чувствительность", keywords: "visualizer bars wave spectrum эквалайзер спектр Аудиовизуализация" },
+        { page: 1, category: "Плеер и фон", sectionId: "player_wave", section: "Моя волна", title: "Подсветка и пульсация обложки", keywords: "wave aurora orb squiggle моя волна сфера аврора Экран Кольцевой визуализатор" },
 
         // Page 2: Звук
-        { page: 2, category: "Звук", sectionId: "audio_stream", section: "Аудиопоток и воспроизведение", title: "Качество звука (Обычное / HQ / Lossless FLAC)", keywords: "flac lossless hq quality аудио качество поток" },
-        { page: 2, category: "Звук", sectionId: "audio_stream", section: "Аудиопоток и воспроизведение", title: "Формат скачивания на ПК (MP3 / FLAC)", keywords: "download mp3 flac offline скачивание загрузка" },
-        { page: 2, category: "Звук", sectionId: "audio_stream", section: "Аудиопоток и воспроизведение", title: "Выравнивание громкости (EBU R128)", keywords: "normalize loudness громкость нормализация" },
-        { page: 2, category: "Звук", sectionId: "audio_stream", section: "Аудиопоток и воспроизведение", title: "Скорость воспроизведения и пресеты", keywords: "tempo speed pitch скорость темп" },
-        { page: 2, category: "Звук", sectionId: "audio_stream", section: "Аудиопоток и воспроизведение", title: "Шаг перемотки клавишами (5 / 10 / 15 / 30 сек)", keywords: "seek step перемотка секунды клавиши" },
-        { page: 2, category: "Звук", sectionId: "audio_stream", section: "Аудиопоток и воспроизведение", title: "Затухание таймера сна", keywords: "sleep timer fade таймер сна" },
-        { page: 2, category: "Звук", sectionId: "audio_ai", section: "AI треки", title: "Фильтр Яндекс Музыки «Меньше ИИ» и slopless.art", keywords: "ai slop slopless ии нейромузыка пропуск дизлайк" },
+        { page: 2, category: "Звук", sectionId: "audio_stream", section: "Воспроизведение", title: "Качество звука", keywords: "flac lossless hq quality аудио качество поток Аудиопоток Обычное" },
+        { page: 2, category: "Звук", sectionId: "audio_stream", section: "Воспроизведение", title: "Формат скачанных треков", keywords: "download mp3 flac offline скачивание загрузка Аудиопоток" },
+        { page: 2, category: "Звук", sectionId: "audio_stream", section: "Воспроизведение", title: "Выравнивание громкости", keywords: "normalize loudness громкость нормализация Аудиопоток EBU R128" },
+        { page: 2, category: "Звук", sectionId: "audio_stream", section: "Воспроизведение", title: "Скорость воспроизведения и пресеты", keywords: "tempo speed pitch скорость темп Аудиопоток" },
+        { page: 2, category: "Звук", sectionId: "audio_stream", section: "Воспроизведение", title: "Шаг перемотки клавишами", keywords: "seek step перемотка секунды клавиши Аудиопоток 10 15 30" },
+        { page: 2, category: "Звук", sectionId: "audio_stream", section: "Воспроизведение", title: "Затухание таймера сна", keywords: "sleep timer fade таймер сна Аудиопоток" },
+        { page: 2, category: "Звук", sectionId: "audio_ai", section: "Музыка от ИИ", title: "Фильтр Яндекс Музыки «Меньше ИИ» и slopless.art", keywords: "ai slop slopless ии нейромузыка пропуск дизлайк треки" },
 
         // Page 3: Управление
-        { page: 3, category: "Управление", sectionId: "controls_motion", section: "Анимации и отклик", title: "Пресеты производительности (Выразительный / Сбалансированный / Максимум FPS)", keywords: "preset fps performance motion анимации производительность" },
-        { page: 3, category: "Управление", sectionId: "controls_motion", section: "Анимации и отклик", title: "Анимации интерфейса, снегопад, частицы и режим производительности", keywords: "snowfall bursts reduce motion анимации частицы снег" },
-        { page: 3, category: "Управление", sectionId: "controls_input", section: "Прокрутка и управление", title: "Скорость прокрутки колесом, шаг громкости и раскрытие громкости", keywords: "scroll speed wheel volume step hover прокрутка громкость" },
-        { page: 3, category: "Управление", sectionId: "controls_hotkeys", section: "Горячие клавиши", title: "Список всех горячих клавиш и сочетаний", keywords: "shortcuts hotkeys keyboard пробел ctrl клавиши" },
+        { page: 3, category: "Управление", sectionId: "controls_motion", section: "Анимации", title: "Режимы производительности", keywords: "preset fps performance motion анимации производительность отклик Пресеты Выразительный Сбалансированный Максимум" },
+        { page: 3, category: "Управление", sectionId: "controls_motion", section: "Анимации", title: "Снегопад", keywords: "snowfall снег снежинки зима" },
+        { page: 3, category: "Управление", sectionId: "controls_motion", section: "Анимации", title: "Эффекты при лайках и запуске", keywords: "bursts частицы лайк" },
+        { page: 3, category: "Управление", sectionId: "controls_motion", section: "Анимации", title: "Анимации интерфейса и фона", keywords: "reduce motion движение фон" },
+        { page: 3, category: "Управление", sectionId: "controls_motion", section: "Анимации", title: "Режим производительности", keywords: "performance fps быстродействие" },
+        { page: 3, category: "Управление", sectionId: "controls_input", section: "Прокрутка и громкость", title: "Прокрутка и регулировка громкости", keywords: "scroll speed wheel volume step hover прокрутка громкость управление Скорость прокрутки колесом шаг раскрытие" },
+        { page: 3, category: "Управление", sectionId: "controls_hotkeys", section: "Горячие клавиши", title: "Сочетания клавиш", keywords: "shortcuts hotkeys keyboard пробел ctrl клавиши Список всех горячих сочетаний" },
 
         // Page 4: Интеграции
-        { page: 4, category: "Интеграции", sectionId: "int_discord", section: "Discord Rich Presence", title: "Discord RPC (статус, обложка, альбом, прогресс, кнопка)", keywords: "discord rpc status cover дискорд" },
-        { page: 4, category: "Интеграции", sectionId: "int_lyrics", section: "Тексты песен и LRCLIB", title: "Приоритет источников текста, караоке и URL LRCLIB", keywords: "lyrics lrclib karaoke слова тексты караоке" },
+        { page: 4, category: "Интеграции", sectionId: "int_discord", section: "Discord", title: "Discord RPC", keywords: "discord rpc status cover дискорд Rich Presence статус обложка альбом прогресс кнопка" },
+        { page: 4, category: "Интеграции", sectionId: "int_lyrics", section: "Тексты песен", title: "Приоритет источников текста, караоке и URL LRCLIB", keywords: "lyrics lrclib karaoke слова тексты караоке" },
         { page: 4, category: "Интеграции", sectionId: "int_lastfm", section: "Last.fm", title: "Скробблинг Last.fm, авторизация и свои API-ключи", keywords: "lastfm scrobble love api скробблинг" },
-        { page: 4, category: "Интеграции", sectionId: "int_ynison", section: "Ynison", title: "Синхронизация устройств Ynison и имя устройства", keywords: "ynison connect sync устройства синхронизация" },
+        { page: 4, category: "Интеграции", sectionId: "int_ynison", section: "Устройства", title: "Синхронизация устройств Ynison и имя устройства", keywords: "ynison connect sync устройства синхронизация" },
 
         // Page 5: Моды
-        { page: 5, category: "Моды", sectionId: "mods_system", section: "Система модов", title: "Включение модов, режим разработчика и установка .ymmod", keywords: "mods dev mode ymmod install моды плагины" },
+        { page: 5, category: "Моды", sectionId: "mods_system", section: "Настройки модов", title: "Включение модов, режим разработчика и установка .ymmod", keywords: "mods dev mode ymmod install моды плагины Система" },
         { page: 5, category: "Моды", sectionId: "mods_installed", section: "Установленные моды", title: "Управление установленными модами, порядок и права", keywords: "mod list priority permissions порядок права" },
-        { page: 5, category: "Моды", sectionId: "mods_console", section: "Консоль модов", title: "Журнал и отладочные сообщения модов", keywords: "console logs debug консоль логи" },
+        { page: 5, category: "Моды", sectionId: "mods_console", section: "Консоль модов", title: "Журнал модов", keywords: "console logs debug консоль логи отладочные сообщения" },
 
         // Page 6: Система
-        { page: 6, category: "Система", sectionId: "sys_window", section: "Запуск и окно", title: "Стартовый экран при запуске (Главная / Моя волна / Мне нравится / Плейлисты)", keywords: "startup screen home wave запуск старт экран" },
+        { page: 6, category: "Система", sectionId: "sys_window", section: "Запуск и окно", title: "Экран при запуске", keywords: "startup screen home wave запуск старт экран Стартовый Главная Моя волна Мне нравится Плейлисты" },
         { page: 6, category: "Система", sectionId: "sys_window", section: "Запуск и окно", title: "Показывать текущий трек в заголовке окна", keywords: "window title track заголовок окна" },
         { page: 6, category: "Система", sectionId: "sys_window", section: "Запуск и окно", title: "Рамка окна, встроенные кнопки и сворачивание в трей", keywords: "window frame titlebar tray окно рамка трей" },
-        { page: 6, category: "Система", sectionId: "sys_graphics", section: "Графический движок", title: "Выбор рендерера (Авто / Vulkan / OpenGL)", keywords: "vulkan opengl backend gpu графика рендер" },
-        { page: 6, category: "Система", sectionId: "sys_account", section: "Аккаунт Яндекс", title: "Состояние авторизации и выход из аккаунта", keywords: "account logout yandex аккаунт выход" },
-        { page: 6, category: "Система", sectionId: "sys_cache", section: "Файлы и кэш", title: "Папка загрузок и очистка кэша обложек", keywords: "cache folder offline clear кэш файлы загрузки" },
-        { page: 6, category: "Система", sectionId: "sys_updates", section: "Обновления и версия", title: "Автообновление, проверка обновлений и версия клиента", keywords: "update github version версия обновление" },
-        { page: 6, category: "Система", sectionId: "sys_debug", section: "Обслуживание и отладка", title: "Отладочный циферблат, логи и сброс настроек", keywords: "debug logs reset settings логи сброс отладка" }
+        { page: 6, category: "Система", sectionId: "sys_graphics", section: "Графика", title: "Выбор рендерера", keywords: "vulkan opengl backend gpu графика рендер Графический движок Авто" },
+        { page: 6, category: "Система", sectionId: "sys_account", section: "Аккаунт", title: "Выход из аккаунта", keywords: "account logout yandex аккаунт выход Яндекс Состояние авторизации" },
+        { page: 6, category: "Система", sectionId: "sys_cache", section: "Файлы и кэш", title: "Загрузки и кэш обложек", keywords: "cache folder offline clear кэш файлы загрузки Папка загрузок очистка кэша" },
+        { page: 6, category: "Система", sectionId: "sys_updates", section: "Обновления", title: "Автообновление, проверка обновлений и версия клиента", keywords: "update github version версия обновление" },
+        { page: 6, category: "Система", sectionId: "sys_debug", section: "Отладка", title: "Отладочный циферблат, логи и сброс настроек", keywords: "debug logs reset settings логи сброс отладка Обслуживание" }
     ]
 
     function fontComboIndex(): int {
@@ -434,7 +437,7 @@ Item {
 
                         StyledText {
                             Layout.fillWidth: true
-                            text: (AppSettings.customFontFamily.length > 0 ? AppSettings.customFontFamily : "Системный шрифт")
+                            text: (Theme.supportsInterfaceFont(AppSettings.customFontFamily) ? AppSettings.customFontFamily : "Системный шрифт")
                                 + "  •  Скругление " + Math.round(AppSettings.roundingScale * 100) + "%"
                                 + "  •  Масштаб " + Math.round(AppSettings.zoom * 100) + "%"
                             font.pixelSize: Appearance.fontSize.smaller
@@ -660,7 +663,7 @@ Item {
 
             ContentSection {
                 sectionId: "appearance_type"
-                title: "Типографика, скругления и масштаб"
+                title: "Шрифт и масштаб"
                 symbol: "text_fields"
 
                 RowLayout {
@@ -751,7 +754,7 @@ Item {
 
             ContentSection {
                 sectionId: "appearance_themes"
-                title: "Пользовательские темы"
+                title: "Мои темы"
                 symbol: "save"
 
                 RowLayout {
@@ -811,13 +814,13 @@ Item {
                 }
 
                 NoteText {
-                    text: "Экспортированный файл .ymtheme хранит палитру, стиль M3, шрифт и скругление углов."
+                    text: "В файле .ymtheme сохраняются палитра, стиль Material 3, шрифт и скругление углов."
                 }
             }
 
             ContentSection {
                 sectionId: "appearance_ui"
-                title: "Интерфейс и обложки"
+                title: "Интерфейс"
                 symbol: "image"
 
                 ConfigSwitch {
@@ -861,7 +864,7 @@ Item {
 
             ContentSection {
                 sectionId: "player_immersive"
-                title: "Иммерсивный плеер"
+                title: "Полноэкранный плеер"
                 symbol: "open_in_full"
 
                 ConfigSelection {
@@ -875,13 +878,13 @@ Item {
                     onActivated: (index) => AppSettings.immersivePlayerPanel = root.immersivePanels[index]
                 }
                 ConfigSwitch {
-                    text: "Круглая обложка в полном экране"
+                    text: "Круглая обложка"
                     enabled: !AppSettings.visualizersEnabled || !AppSettings.immersiveVisualizer
                     checked: AppSettings.roundArtwork || (AppSettings.visualizersEnabled && AppSettings.immersiveVisualizer && AppSettings.circularVisualizer)
                     onToggledTo: (checked) => AppSettings.roundArtwork = checked
                 }
                 ConfigSwitch {
-                    text: "Живой фон по обложке"
+                    text: "Анимированный фон в цветах обложки"
                     checked: AppSettings.livingBackdrop
                     onToggledTo: (checked) => AppSettings.livingBackdrop = checked
                 }
@@ -910,13 +913,13 @@ Item {
 
             ContentSection {
                 sectionId: "player_visualizer"
-                title: "Аудиовизуализация"
+                title: "Визуализатор"
                 symbol: "graphic_eq"
                 statusText: AppSettings.visualizersEnabled ? "Включено" : "Выкл"
                 statusActive: AppSettings.visualizersEnabled
 
                 ConfigSwitch {
-                    text: "Включить аудиовизуализацию"
+                    text: "Показывать визуализатор"
                     checked: AppSettings.visualizersEnabled
                     onToggledTo: (checked) => AppSettings.visualizersEnabled = checked
                 }
@@ -929,7 +932,7 @@ Item {
                         onToggledTo: (checked) => AppSettings.playerBarVisualizer = checked
                     }
                     ConfigSwitch {
-                        text: "Визуализатор на весь экран"
+                        text: "Визуализатор в полноэкранном плеере"
                         checked: AppSettings.immersiveVisualizer
                         onToggledTo: (checked) => AppSettings.immersiveVisualizer = checked
                     }
@@ -980,13 +983,13 @@ Item {
                     }
                 }
                 NoteText {
-                    text: "Реагирует на спектр аудиопотока в реальном времени. Отключение снижает нагрузку на GPU."
+                    text: "Чтобы снизить нагрузку на видеокарту, отключите визуализатор."
                 }
             }
 
             ContentSection {
                 sectionId: "player_wave"
-                title: "Экран «Моя волна»"
+                title: "Моя волна"
                 symbol: "my_wave"
 
                 ConfigSwitch {
@@ -1018,7 +1021,7 @@ Item {
                     }
                 }
                 ConfigSwitch {
-                    text: "Живая плазма (Аврора)"
+                    text: "Подсветка «Аврора»"
                     enabled: !AppSettings.performanceMode
                     checked: AppSettings.waveAurora
                     onToggledTo: (checked) => AppSettings.waveAurora = checked
@@ -1035,7 +1038,7 @@ Item {
                     onToggledTo: (checked) => AppSettings.waveOrbSquiggle = checked
                 }
                 ConfigSlider {
-                    text: "Пульсация сферы от баса"
+                    text: "Пульсация в такт басу"
                     enabled: AppSettings.motionEnabled && !AppSettings.performanceMode
                     from: 0
                     to: 3
@@ -1060,7 +1063,7 @@ Item {
 
             ContentSection {
                 sectionId: "audio_stream"
-                title: "Аудиопоток и воспроизведение"
+                title: "Воспроизведение"
                 symbol: "play_circle"
 
                 ConfigSelection {
@@ -1074,7 +1077,7 @@ Item {
                     onActivated: (index) => Backend.feature({action: "set_audio_quality", quality: root.qualities[index]})
                 }
                 ConfigSelection {
-                    text: "Формат скачивания на ПК"
+                    text: "Формат скачанных треков"
                     currentIndex: Math.max(0, root.downloadFormats.indexOf(Backend.downloadQuality))
                     segments: [
                         Segment { text: "MP3 (320 kbps)" },
@@ -1149,7 +1152,7 @@ Item {
 
             ContentSection {
                 sectionId: "audio_ai"
-                title: "AI треки"
+                title: "Музыка от ИИ"
                 symbol: "smart_toy"
                 statusText: (Backend.yandexAiReduction || Backend.sloplessEnabled) ? "Активно" : "Выкл"
                 statusActive: Backend.yandexAiReduction || Backend.sloplessEnabled
@@ -1159,7 +1162,7 @@ Item {
                 }
 
                 ConfigSwitch {
-                    text: "Встроенный фильтр Яндекс Музыки («Меньше ИИ»)"
+                    text: "Фильтр «Меньше ИИ» в Яндекс Музыке"
                     enabled: Backend.loggedIn
                     checked: Backend.yandexAiReduction
                     onToggledTo: (checked) => Backend.feature({action: "set_yandex_ai_reduction", enabled: checked})
@@ -1190,13 +1193,13 @@ Item {
                         onToggledTo: (checked) => Backend.feature({action: "set_show_ai_labels", enabled: checked})
                     }
                     ConfigSwitch {
-                        text: "Строго по трекам (не блокировать живые треки артиста)"
+                        text: "Проверять каждый трек отдельно"
                         checked: Backend.aiStrictTracks
                         onToggledTo: (checked) => Backend.feature({action: "set_ai_strict_tracks", enabled: checked})
                     }
                 }
                 NoteText {
-                    text: "Можно включить встроенный серверный фильтр Яндекс Музыки, базу slopless.art или оба сразу."
+                    text: "Фильтры Яндекс Музыки и slopless.art можно использовать вместе или по отдельности."
                 }
             }
 
@@ -1214,7 +1217,7 @@ Item {
 
             ContentSection {
                 sectionId: "controls_motion"
-                title: "Анимации и отклик"
+                title: "Анимации"
                 symbol: "animation"
 
                 ConfigSelection {
@@ -1234,7 +1237,7 @@ Item {
                     onToggledTo: (checked) => AppSettings.motionEnabled = checked
                 }
                 ConfigSwitch {
-                    text: "Ускоренный переход в иммерсивный плеер"
+                    text: "Быстрее открывать полноэкранный плеер"
                     enabled: AppSettings.motionEnabled && !AppSettings.performanceMode
                     checked: AppSettings.fastImmersiveTransition
                     onToggledTo: (checked) => AppSettings.fastImmersiveTransition = checked
@@ -1252,7 +1255,7 @@ Item {
                     onToggledTo: (checked) => AppSettings.snowfallEnabled = checked
                 }
                 ConfigSwitch {
-                    text: "Уменьшить фоновое движение"
+                    text: "Меньше движения на фоне"
                     checked: AppSettings.reduceMotion || AppSettings.performanceMode
                     enabled: !AppSettings.performanceMode
                     onToggledTo: (checked) => AppSettings.reduceMotion = checked
@@ -1263,13 +1266,13 @@ Item {
                     onToggledTo: (checked) => AppSettings.performanceMode = checked
                 }
                 NoteText {
-                    text: "Уменьшение фонового движения сохраняет плавные отклики при нажатиях. Режим производительности отключает все анимации."
+                    text: "Если уменьшить движение фона, кнопки по-прежнему будут плавно реагировать на нажатия. Режим производительности отключает все анимации."
                 }
             }
 
             ContentSection {
                 sectionId: "controls_input"
-                title: "Прокрутка и управление"
+                title: "Прокрутка и громкость"
                 symbol: "mouse"
 
                 ConfigSlider {
@@ -1292,7 +1295,7 @@ Item {
                     onActivated: (index) => AppSettings.volumeStep = root.volumeSteps[index]
                 }
                 ConfigSelection {
-                    text: "Раскрытие громкости в плеере"
+                    text: "Когда показывать регулятор громкости"
                     currentIndex: AppSettings.volumeExpandOnHover ? 0 : 1
                     segments: [
                         Segment { text: "При наведении" },
@@ -1310,7 +1313,7 @@ Item {
                 expanded: false
                 statusText: "11 сочетаний"
 
-                KeyRow { label: "Пауза / Воспроизведение"; shortcut: "Пробел" }
+                KeyRow { label: "Воспроизведение и пауза"; shortcut: "Пробел" }
                 KeyRow { label: "Следующий / Предыдущий трек"; shortcut: "Ctrl + → / ←" }
                 KeyRow { label: "Перемотка ±" + AppSettings.seekStepSecs + " секунд"; shortcut: "Ctrl + Alt + → / ←" }
                 KeyRow { label: "Громкость"; shortcut: "Ctrl + ↑ / ↓" }
@@ -1337,7 +1340,7 @@ Item {
 
             ContentSection {
                 sectionId: "int_discord"
-                title: "Discord Rich Presence"
+                title: "Discord"
                 symbol: "extension"
                 collapsible: true
                 hasToggle: true
@@ -1411,13 +1414,13 @@ Item {
                     onToggledTo: (checked) => AppSettings.discordRpcShowButton = checked
                 }
                 NoteText {
-                    text: "Пункт «В строке статуса» управляет текстом рядом с ником в списке друзей: название трека, исполнитель или «Яндекс Музыка»."
+                    text: "В списке друзей рядом с вашим именем появится название трека, имя исполнителя или «Яндекс Музыка»."
                 }
             }
 
             ContentSection {
                 sectionId: "int_lyrics"
-                title: "Тексты песен и LRCLIB"
+                title: "Тексты песен"
                 symbol: "lyrics"
                 collapsible: true
                 expanded: false
@@ -1447,7 +1450,7 @@ Item {
                     onActivated: (index) => AppSettings.lyricsSourceMode = root.lyricsSourceModes[index]
                 }
                 ConfigSwitch {
-                    text: "Предпочитать пословную синхронизацию LRCLIB"
+                    text: "Подсвечивать слова по времени из LRCLIB"
                     enabled: AppSettings.lyricsSourceMode === "yandex_first"
                     checked: AppSettings.lrclibPreferWordSync
                     onToggledTo: (checked) => AppSettings.lrclibPreferWordSync = checked
@@ -1496,7 +1499,7 @@ Item {
                 }
 
                 NoteText {
-                    text: "Режим «LRCLIB → Яндекс» сначала берёт текст из открытой базы LRCLIB (помогает обходить цензуру в текстах Яндекс Музыки). Пословное караоке работает только для треков с реальными таймингами слов; для обычных LRC активная строка выделяется целиком."
+                    text: "В режиме «LRCLIB → Яндекс» плеер сначала ищет текст в LRCLIB. Если время указано для каждого слова, слова подсвечиваются по очереди. Иначе подсвечивается вся строка."
                 }
             }
 
@@ -1628,28 +1631,28 @@ Item {
                     onToggledTo: (checked) => Backend.feature({action: "set_lastfm_config", nowPlaying: checked})
                 }
                 ConfigSwitch {
-                    text: "Отправлять лайк (♥ Love) в Last.fm"
+                    text: "Отмечать любимые треки в Last.fm"
                     enabled: Backend.lastfmConnected && Backend.lastfmEnabled
                     checked: Backend.lastfmLoveOnLike
                     onToggledTo: (checked) => Backend.feature({action: "set_lastfm_config", loveOnLike: checked})
                 }
                 ConfigSwitch {
-                    text: "Не скробблить AI-треки (Slopless)"
+                    text: "Не отправлять в Last.fm треки, созданные ИИ (Slopless)"
                     enabled: Backend.lastfmConnected && Backend.lastfmEnabled
                     checked: Backend.lastfmSkipAi
                     onToggledTo: (checked) => Backend.feature({action: "set_lastfm_config", skipAi: checked})
                 }
                 NoteText {
                     text: Backend.lastfmHasBuiltinKeys
-                        ? "Скробблинг срабатывает после прослушивания ≥ 50% трека (или 4 мин для длинных треков, от 30 сек). При потере сети скробблы сохраняются в локальную очередь."
-                        : "В этой локальной сборке не заданы встроенные LASTFM_API_KEY/LASTFM_API_SECRET. Введите свои ключи с last.fm/api/account/create или используйте релизную сборку GitHub Actions."
+                        ? "Плеер отправляет трек в Last.fm, когда вы прослушали половину, но не раньше чем через 30 секунд и не позже чем через 4 минуты. Без интернета плеер сохраняет записи до подключения."
+                        : "В этой сборке нет ключей Last.fm. Получите их на last.fm/api/account/create или установите готовую сборку из GitHub Actions."
                 }
             }
 
             ContentSection {
                 id: ynisonSection
                 sectionId: "int_ynison"
-                title: "Ynison"
+                title: "Устройства"
                 symbol: "devices"
                 collapsible: true
                 hasToggle: true
@@ -1713,7 +1716,7 @@ Item {
                 }
 
                 NoteText {
-                    text: "Позволяет управлять воспроизведением между этим компьютером, телефоном и веб-плеером Яндекс Музыки. Умные колонки (Яндекс Станция) протоколом Ynison не поддерживаются."
+                    text: "Через Ynison можно управлять музыкой с компьютера, телефона и из веб-плеера. Яндекс Станции не поддерживаются."
                 }
             }
 
@@ -1731,7 +1734,7 @@ Item {
 
             ContentSection {
                 sectionId: "mods_system"
-                title: "Система модов"
+                title: "Настройки модов"
                 symbol: "widgets"
                 statusText: ModManager.safeMode
                     ? "Безопасный режим"
@@ -1753,7 +1756,7 @@ Item {
                         wrapMode: Text.WordWrap
                         color: Appearance.colors.onErrorContainer
                         font.pixelSize: Appearance.fontSize.smaller
-                        text: "Клиент запущен в безопасном режиме (--safe-mode / Shift). Все моды и UI-оверрайды временно отключены."
+                        text: "В безопасном режиме все моды и замены интерфейса временно отключены."
                     }
                 }
 
@@ -1772,12 +1775,12 @@ Item {
                         wrapMode: Text.WordWrap
                         color: Appearance.colors.onTertiaryContainer
                         font.pixelSize: Appearance.fontSize.smaller
-                        text: "Вы изменили моды с подменой экранов (ui:override). Перезапустите клиент, чтобы новые оверрайды вёрстки применились полностью."
+                        text: "Перезапустите приложение, чтобы применить изменения модов, которые заменяют экраны (ui:override)."
                     }
                 }
 
                 ConfigSwitch {
-                    text: "Включить систему модов"
+                    text: "Включить моды"
                     enabled: !ModManager.safeMode
                     checked: AppSettings.modsEnabled
                     onToggledTo: (checked) => AppSettings.modsEnabled = checked
@@ -2160,7 +2163,7 @@ Item {
 
             ContentSection {
                 sectionId: "sys_graphics"
-                title: "Графический движок"
+                title: "Графика"
                 symbol: "memory"
                 collapsible: true
                 expanded: false
@@ -2180,7 +2183,7 @@ Item {
 
             ContentSection {
                 sectionId: "sys_account"
-                title: "Аккаунт Яндекс"
+                title: "Аккаунт"
                 symbol: "account_circle"
                 statusText: Backend.loggedIn ? "Подключён" : "Гость"
                 statusActive: Backend.loggedIn
@@ -2213,7 +2216,7 @@ Item {
                     headline: "Выйти из аккаунта?"
                     symbol: "logout"
                     iconShape: "ghostish"
-                    body: "Токен авторизации будет удалён с этого устройства. Загруженные треки останутся на диске."
+                    body: "При выходе с этого устройства удалится токен входа. Скачанные треки останутся на диске."
                     buttons: [
                         TextButton {
                             text: "Отмена"
@@ -2280,7 +2283,7 @@ Item {
 
             ContentSection {
                 sectionId: "sys_updates"
-                title: "Обновления и версия"
+                title: "Обновления"
                 symbol: "system_update"
                 statusText: "v" + Updater.currentVersion
 
@@ -2336,7 +2339,7 @@ Item {
 
             ContentSection {
                 sectionId: "sys_debug"
-                title: "Обслуживание и отладка"
+                title: "Отладка"
                 symbol: "bug_report"
                 collapsible: true
                 expanded: false
@@ -2376,7 +2379,7 @@ Item {
                     headline: "Сбросить настройки интерфейса?"
                     symbol: "restart_alt"
                     iconShape: "clover4"
-                    body: "Все настройки оформления, визуализаторов, анимаций и окна вернутся к значениям по умолчанию. Аккаунт и загрузки не пострадают."
+                    body: "Оформление, визуализаторы, анимации и настройки окна вернутся к исходным значениям. Вы останетесь в аккаунте. Скачанные треки сохранятся."
                     buttons: [
                         TextButton {
                             text: "Отмена"
@@ -2464,7 +2467,7 @@ Item {
 
     FolderDialog {
         id: installModFolderDialog
-        title: "Выберите папку мода (содержащую manifest.json)"
+        title: "Выберите папку мода с файлом manifest.json"
         onAccepted: {
             const res = ModManager.installModFromFolder(selectedFolder);
             UiState.showToast(res.ok ? ("Мод «" + res.name + "» установлен. Включите его в списке.") : (res.error || "Ошибка установки мода"));
