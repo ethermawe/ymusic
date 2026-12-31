@@ -361,6 +361,21 @@ QUrl ModSandboxUrlInterceptor::intercept(const QUrl &url, DataType type)
 
     const auto isAllowedImportProbe = [&]() -> bool {
         if (type != QmldirFile) return false;
+        // Qt probes the built-in QML module in each import root. Keep denying
+        // the lookup without reporting it as a mod error.
+        if (url.path().endsWith(QLatin1StringView("/QML/qmldir"))) {
+            if (url.scheme() == QLatin1StringView("qrc")) {
+                return url.path() == QLatin1StringView("/qt/qml/QML/qmldir")
+                    || url.path() == QLatin1StringView("/qt-project.org/imports/QML/qmldir");
+            }
+            if (url.isLocalFile()) {
+                const QString local = url.toLocalFile();
+                for (const QString &root : m_qtQmlImportPaths) {
+                    if (local == root + QStringLiteral("/QML/qmldir")) return true;
+                }
+            }
+            return false;
+        }
         const QString s = url.toString();
         return s.contains(QLatin1StringView("/ymusic/sdk"))
             || s.contains(QLatin1StringView("/ymusic.1"))
