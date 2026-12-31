@@ -23,6 +23,8 @@ const WATERMARK_TTL: Duration = Duration::from_secs(5);
 const WATERMARK_MAX: usize = 16;
 const DISCONNECT_SENTINEL_DEVICE_ID: &str = "server-paused-on-active-device-disconnecting";
 const MAX_SYNC_QUEUE_WINDOW: usize = 100;
+// Шаг кнопок на пульте — 5 %. Ползунок по-прежнему принимает любые значения.
+const REMOTE_VOLUME_STEPS: i32 = 20;
 
 mod proto_i64 {
     use super::*;
@@ -761,7 +763,7 @@ pub fn build_registration_request(
                 capabilities: Some(DeviceCapabilities {
                     can_be_player: true,
                     can_be_remote_controller: true,
-                    volume_granularity: 100,
+                    volume_granularity: REMOTE_VOLUME_STEPS,
                 }),
                 volume_info: Some(DeviceVolume {
                     volume,
@@ -1785,7 +1787,7 @@ fn prepare_local_state_request(
                     capabilities: Some(DeviceCapabilities {
                         can_be_player: true,
                         can_be_remote_controller: true,
-                        volume_granularity: 100,
+                        volume_granularity: REMOTE_VOLUME_STEPS,
                     }),
                     volume_info: Some(DeviceVolume {
                         volume: f64::from(snap.volume.clamp(0.0, 1.0)),
@@ -1915,7 +1917,7 @@ fn prepare_select_device_request(
                     capabilities: Some(DeviceCapabilities {
                         can_be_player: true,
                         can_be_remote_controller: true,
-                        volume_granularity: 100,
+                        volume_granularity: REMOTE_VOLUME_STEPS,
                     }),
                     volume_info: Some(DeviceVolume {
                         volume: st.last_local_volume,
@@ -2037,7 +2039,8 @@ fn classify_and_apply_response(
     let was_self_active =
         !self_id.is_empty() && st.active_device_id.as_deref() == Some(self_id.as_str());
 
-    if !resp.devices.is_empty() {
+    let devices_updated = !resp.devices.is_empty();
+    if devices_updated {
         st.devices = resp.devices;
     }
 
@@ -2067,18 +2070,20 @@ fn classify_and_apply_response(
     }
 
     // Удалённое изменение громкости нашего устройства
-    if let Some(self_dev) = st
-        .devices
-        .iter()
-        .find(|d| d.info.as_ref().is_some_and(|i| i.device_id == self_id))
+    if devices_updated
+        && let Some(self_dev) = st
+            .devices
+            .iter()
+            .find(|d| d.info.as_ref().is_some_and(|i| i.device_id == self_id))
         && let Some(vi) = &self_dev.volume_info
     {
         let authored_by_self = vi
             .version
             .as_ref()
             .is_some_and(|v| v.device_id == self_id || (v.device_id.is_empty() && v.version == 0));
-        if !authored_by_self && (vi.volume - st.last_local_volume).abs() > 0.015 {
-            st.last_local_volume = vi.volume.clamp(0.0, 1.0);
+        let volume = vi.volume.clamp(0.0, 1.0);
+        if !authored_by_self && (volume - st.last_local_volume).abs() > f64::from(f32::EPSILON) {
+            st.last_local_volume = volume;
             actions.push(YnisonAction::SetVolume(st.last_local_volume as f32));
         }
     }
@@ -2380,6 +2385,32 @@ mod tests {
     }
 
     #[test]
+    fn remote_volume_applies_each_step_once_and_reaches_mute() {
+        let mut st = SharedYnisonState {
+            device_id: "pc".into(),
+            last_local_volume: 0.11,
+            ..Default::default()
+        };
+        for level in [0.06, 0.01, 0.0, 0.01, 0.06] {
+            let update = serde_json::json!({"devices": [{
+                "info": {"device_id": "pc"},
+                "volume_info": {"volume": level, "version": {"device_id": "phone"}}
+            }]});
+            let apply = |st: &mut SharedYnisonState| {
+                classify_and_apply_response(serde_json::from_value(update.clone()).unwrap(), st)
+            };
+            assert!(
+                matches!(apply(&mut st).as_slice(), [YnisonAction::SetVolume(v)] if *v == level as f32)
+            );
+            assert!(apply(&mut st).is_empty());
+        }
+        st.last_local_volume = 0.8;
+        let heartbeat = serde_json::from_str("{}").unwrap();
+        assert!(classify_and_apply_response(heartbeat, &mut st).is_empty());
+        assert_eq!(st.last_local_volume, 0.8);
+    }
+
+    #[test]
     fn registration_request_serializes_cleanly() {
         let req = build_registration_request("abc123", "ymusic-pc", 0.65);
         let val = serde_json::to_value(&req).unwrap();
@@ -2394,7 +2425,7 @@ mod tests {
         );
         assert_eq!(
             val["update_full_state"]["device"]["capabilities"]["volume_granularity"],
-            100
+            20
         );
         assert!(val.get("update_active_device").is_none());
     }
