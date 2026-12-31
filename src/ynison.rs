@@ -23,8 +23,8 @@ const WATERMARK_TTL: Duration = Duration::from_secs(5);
 const WATERMARK_MAX: usize = 16;
 const DISCONNECT_SENTINEL_DEVICE_ID: &str = "server-paused-on-active-device-disconnecting";
 const MAX_SYNC_QUEUE_WINDOW: usize = 100;
-// Шаг кнопок на пульте — 5 %. Ползунок по-прежнему принимает любые значения.
-const REMOTE_VOLUME_STEPS: i32 = 20;
+// Шаг кнопок на пульте — 10 %. Ползунок по-прежнему принимает любые значения.
+const REMOTE_VOLUME_STEPS: i32 = 10;
 
 mod proto_i64 {
     use super::*;
@@ -2391,7 +2391,7 @@ mod tests {
             last_local_volume: 0.11,
             ..Default::default()
         };
-        for level in [0.06, 0.01, 0.0, 0.01, 0.06] {
+        for level in [0.01, 0.0, 0.01, 0.11, 0.21] {
             let update = serde_json::json!({"devices": [{
                 "info": {"device_id": "pc"},
                 "volume_info": {"volume": level, "version": {"device_id": "phone"}}
@@ -2425,7 +2425,7 @@ mod tests {
         );
         assert_eq!(
             val["update_full_state"]["device"]["capabilities"]["volume_granularity"],
-            20
+            10
         );
         assert!(val.get("update_active_device").is_none());
     }
