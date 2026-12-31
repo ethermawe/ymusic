@@ -167,12 +167,9 @@ Flickable {
             }
         }
 
+        horizontalPadding: 16
+        verticalPadding: 14
         contentItem: ColumnLayout {
-            anchors.fill: parent
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
-            anchors.topMargin: 14
-            anchors.bottomMargin: 14
             spacing: 6
             scale: bentoTile.down ? 0.985 : 1.0
 
@@ -277,9 +274,8 @@ Flickable {
             Behavior on color { ElementMoveFastColor {} }
         }
 
+        padding: 10
         contentItem: RowLayout {
-            anchors.fill: parent
-            anchors.margins: 10
             spacing: 14
             scale: mixCard.down ? 0.985 : 1.0
 
@@ -589,9 +585,8 @@ Flickable {
             Behavior on color { ElementMoveFastColor {} }
         }
 
+        padding: 8
         contentItem: RowLayout {
-            anchors.fill: parent
-            anchors.margins: 8
             spacing: 12
             scale: historyRow.down ? 0.985 : 1.0
 
@@ -1145,9 +1140,8 @@ Flickable {
                         }
                     }
 
+                    padding: 20
                     contentItem: RowLayout {
-                        anchors.fill: parent
-                        anchors.margins: 20
                         spacing: 16
                         scale: waveCard.down ? 0.985 : 1.0
 

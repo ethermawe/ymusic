@@ -473,12 +473,10 @@ FocusScope {
             Behavior on color { ElementMoveFastColor {} }
         }
 
+        leftPadding: 8
+        rightPadding: 10
+        verticalPadding: 6
         contentItem: RowLayout {
-            anchors.fill: parent
-            anchors.leftMargin: 8
-            anchors.rightMargin: 10
-            anchors.topMargin: 6
-            anchors.bottomMargin: 6
             spacing: 10
             scale: qItem.down ? 0.985 : 1.0
 

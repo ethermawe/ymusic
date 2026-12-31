@@ -683,20 +683,16 @@ FocusScope {
                                     id: resultCard
                                     required property var modelData
                                     width: searchCol.width
-                                    implicitHeight: resultRow.implicitHeight + 24
-                                    padding: 0
+                                    implicitHeight: resultRow.implicitHeight + topPadding + bottomPadding
                                     buttonRadius: Appearance.rounding.normal
                                     colBackground: Appearance.colors.surfaceContainer
                                     colBackgroundHover: Appearance.colors.surfaceContainerHigh
                                     onClicked: root.jumpToSection(resultCard.modelData.page, resultCard.modelData.sectionId)
 
+                                    horizontalPadding: 16
+                                    verticalPadding: 12
                                     contentItem: RowLayout {
                                         id: resultRow
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 16
-                                        anchors.rightMargin: 16
-                                        anchors.topMargin: 12
-                                        anchors.bottomMargin: 12
                                         spacing: 14
 
                                         ColumnLayout {
