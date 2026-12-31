@@ -83,7 +83,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: ethermawe <ethermawe@users.noreply.github.com>
 Installed-Size: $(du -sk "$deb/opt" | cut -f1)
-Depends: libc6 (>= 2.39), libstdc++6, libasound2t64, libgl1, libegl1, libopengl0, libxkbcommon0, libxcb1, libx11-6, libx11-xcb1, libxext6, libxrender1, libxfixes3, libxrandr2, libxcursor1, libxkbcommon-x11-0, libxcb-cursor0, libxkbfile1, libxi6, libsm6, libice6, libfontconfig1, libfreetype6, libglib2.0-0t64, libdbus-1-3, libwayland-client0, libwayland-cursor0, libwayland-egl1, libssl3t64, zlib1g, ca-certificates
+Depends: libc6 (>= 2.39), libstdc++6, libasound2t64, libgl1, libegl1, libopengl0, libxkbcommon0, libxcb1, libx11-6, libx11-xcb1, libxext6, libxrender1, libxfixes3, libxrandr2, libxcursor1, libxkbcommon-x11-0, libxcb-cursor0, libxkbfile1, libxi6, libsm6, libice6, libfontconfig1, libfreetype6, libglib2.0-0t64, libdbus-1-3, libwayland-client0, libwayland-cursor0, libwayland-egl1, libssl3t64, libgssapi-krb5-2, libwayland-server0, libvulkan1, libdrm2, zlib1g, ca-certificates
 Recommends: xdg-utils
 Homepage: https://github.com/ethermawe/ymusic
 Description: Native Yandex Music desktop client
