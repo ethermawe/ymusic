@@ -49,7 +49,7 @@ Item {
     Rectangle {
         id: surface
         anchors.fill: parent
-        radius: 20
+        radius: Math.round(24 * AppSettings.roundingScale)
         color: root.scheme.surfaceContainerHigh
         border.width: 1
         border.color: Qt.rgba(root.scheme.outlineVariant.r, root.scheme.outlineVariant.g, root.scheme.outlineVariant.b, 0.4)
@@ -97,9 +97,9 @@ Item {
         Row {
             id: transport
             anchors.left: parent.left
-            anchors.leftMargin: root.compact ? 8 : 12
+            anchors.leftMargin: root.compact ? 8 : 16
             anchors.verticalCenter: parent.verticalCenter
-            spacing: root.tiny ? 0 : 4
+            spacing: root.tiny ? 0 : (root.width >= 820 ? 8 : 4)
 
             ModSlotHost {
                 layoutMode: "row"
@@ -204,7 +204,7 @@ Item {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.verticalCenterOffset: root.twoRow ? 0 : -4
-                width: root.tiny ? 34 : 40
+                width: root.tiny ? 34 : (root.width >= 760 ? 48 : 40)
                 height: width
                 z: 2
                 scale: artHover.hovered ? 1.12 : 1
@@ -542,9 +542,9 @@ Item {
         Row {
             id: utilities
             anchors.right: parent.right
-            anchors.rightMargin: root.compact ? 8 : 12
+            anchors.rightMargin: root.compact ? 8 : 16
             anchors.verticalCenter: parent.verticalCenter
-            spacing: root.tiny ? 0 : 4
+            spacing: root.tiny ? 0 : (root.width >= 820 ? 8 : 4)
             z: 3
 
             IconButton {
@@ -605,19 +605,16 @@ Item {
                 symbol: "devices"
                 size: root.buttonSize
                 iconSize: 20
-                toggled: ynisonPopup.opened || (!Backend.ynisonIsSelfActive && Backend.ynisonActiveDeviceId.length > 0)
-                tooltip: qsTr("Устройства (Ynison)")
-                onClicked: {
-                    if (ynisonPopup.opened) {
-                        ynisonPopup.close()
-                    } else {
-                        ynisonPopup.openNear(ynisonButton, surface)
-                    }
-                }
+                toggled: ynisonPopup.visible || (!Backend.ynisonIsSelfActive && Backend.ynisonActiveDeviceId.length > 0)
+                Accessible.name: qsTr("Устройства")
+                tooltip: ynisonPopup.visible ? "" : qsTr("Устройства")
+                onClicked: ynisonPopup.visible ? ynisonPopup.close() : ynisonPopup.open()
             }
 
             YnisonDevicesPopup {
                 id: ynisonPopup
+                parent: ynisonButton
+                barItem: surface
                 scheme: root.scheme
             }
 

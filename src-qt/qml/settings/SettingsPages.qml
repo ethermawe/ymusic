@@ -100,7 +100,7 @@ Item {
         // Page 0: Оформление
         { page: 0, category: "Оформление", sectionId: "appearance_colors", section: "Цвета и тема", title: "Режим темы", keywords: "theme dark light auto оформление палитра цвета система светлая тёмная" },
         { page: 0, category: "Оформление", sectionId: "appearance_colors", section: "Цвета и тема", title: "Палитра и акцентный цвет", keywords: "accent color matugen custom hex scheme m3 Пресет палитры Material" },
-        { page: 0, category: "Оформление", sectionId: "appearance_colors", section: "Цвета и тема", title: "Декоративные стикеры на фоне", keywords: "stickers shapes стикеры фигуры фон" },
+        { page: 0, category: "Оформление", sectionId: "appearance_colors", section: "Цвета и тема", title: "Стикеры на фоне", keywords: "stickers shapes декоративные стикеры фигуры фон" },
         { page: 0, category: "Оформление", sectionId: "appearance_type", section: "Шрифт и масштаб", title: "Шрифт интерфейса", keywords: "font family типографика шрифты" },
         { page: 0, category: "Оформление", sectionId: "appearance_type", section: "Шрифт и масштаб", title: "Скругление углов", keywords: "rounding radius corners острые мягкие Типографика" },
         { page: 0, category: "Оформление", sectionId: "appearance_type", section: "Шрифт и масштаб", title: "Масштаб интерфейса", keywords: "zoom scale dpi размер интерфейса Типографика" },
@@ -393,53 +393,50 @@ Item {
             // Живое мини-превью темы
             Rectangle {
                 width: parent.width
-                implicitHeight: previewRow.implicitHeight + 24
-                radius: Appearance.rounding.normal + 6
-                color: Appearance.colors.surfaceContainer
+                implicitHeight: previewRow.implicitHeight + 32
+                radius: Appearance.rounding.large
+                color: Appearance.colors.surfaceContainerHigh
 
                 RowLayout {
                     id: previewRow
                     anchors.fill: parent
-                    anchors.margins: 12
-                    spacing: 14
+                    anchors.margins: 16
+                    spacing: 16
 
-                    Rectangle {
-                        Layout.preferredWidth: 52
-                        Layout.preferredHeight: 52
-                        Layout.alignment: Qt.AlignVCenter
-                        radius: Math.max(4, Math.round(12 * AppSettings.roundingScale))
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: Appearance.colors.primaryContainer }
-                            GradientStop { position: 1.0; color: Appearance.colors.tertiaryContainer }
-                        }
-
-                        MaterialSymbol {
-                            anchors.centerIn: parent
-                            text: "music_note"
-                            iconSize: 24
-                            fill: 1
-                            color: Appearance.colors.onPrimaryContainer
-                        }
+                    ArtworkImage {
+                        Layout.preferredWidth: 68
+                        Layout.preferredHeight: 68
+                        radius: Appearance.sizes.artworkRadius
+                        source: Backend.hasCover ? Backend.nowCover : ""
+                        placeholderSymbol: "music_note"
+                        fallbackKey: Backend.nowTitle || "ymusic"
                     }
 
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         Layout.alignment: Qt.AlignVCenter
-                        spacing: 2
+                        spacing: 6
 
                         TitleText {
                             Layout.fillWidth: true
-                            text: "Предпросмотр темы"
-                            font.pixelSize: Appearance.fontSize.normal
+                            text: {
+                                const themes = themeChoices.model
+                                for (let i = 0; i < themes.length; ++i) {
+                                    if (themes[i].id === root.normalizedPreset)
+                                        return themes[i].name
+                                }
+                                return "Текущая тема"
+                            }
+                            font.pixelSize: Appearance.fontSize.title
                             elide: Text.ElideRight
                         }
 
                         StyledText {
                             Layout.fillWidth: true
                             text: (Theme.supportsInterfaceFont(AppSettings.customFontFamily) ? AppSettings.customFontFamily : "Системный шрифт")
-                                + "  •  Скругление " + Math.round(AppSettings.roundingScale * 100) + "%"
-                                + "  •  Масштаб " + Math.round(AppSettings.zoom * 100) + "%"
+                                + "  ·  Скругление " + Math.round(AppSettings.roundingScale * 100) + "%"
+                                + "  ·  Масштаб " + Math.round(AppSettings.zoom * 100) + "%"
                             font.pixelSize: Appearance.fontSize.smaller
                             color: Appearance.colors.onSurfaceVariant
                             elide: Text.ElideRight
@@ -447,22 +444,21 @@ Item {
                     }
 
                     Row {
+                        visible: previewRow.width >= 520
                         Layout.alignment: Qt.AlignVCenter
-                        spacing: 8
+                        spacing: -6
 
-                        TextButton {
-                            variant: TextButton.Filled
-                            compactSize: 34
-                            symbol: "play_arrow"
-                            text: "Акцент"
-                            onClicked: UiState.showToast("Палитра активна")
-                        }
-
-                        TextButton {
-                            variant: TextButton.Tonal
-                            compactSize: 34
-                            text: "Контейнер"
-                            onClicked: UiState.showToast("Скругление " + Math.round(AppSettings.roundingScale * 100) + "%")
+                        Repeater {
+                            model: [Appearance.colors.primary, Appearance.colors.secondary, Appearance.colors.tertiary]
+                            delegate: Rectangle {
+                                required property color modelData
+                                width: 40
+                                height: 40
+                                radius: 20
+                                border.width: 3
+                                border.color: Appearance.colors.surfaceContainerHigh
+                                color: modelData
+                            }
                         }
                     }
                 }
@@ -485,17 +481,21 @@ Item {
                 }
 
                 Flow {
+                    id: themeGrid
                     x: 8
                     width: parent.width - 16
-                    spacing: 10
-                    topPadding: 6
-                    bottomPadding: 10
+                    spacing: 12
+                    topPadding: 8
+                    bottomPadding: 12
+                    readonly property int columns: Math.max(1, Math.floor((width + spacing) / (124 + spacing)))
 
                     Repeater {
+                        id: themeChoices
                         model: root.themeListRev >= 0 ? Theme.themeOptions(Theme.dark) : []
 
                         delegate: ThemeSwatch {
                             required property var modelData
+                            width: Math.floor((themeGrid.width + themeGrid.spacing) / themeGrid.columns) - themeGrid.spacing
                             option: modelData
                             selected: modelData.id === root.normalizedPreset
                             onClicked: Theme.selectPreset(modelData.id)
@@ -612,7 +612,7 @@ Item {
                         x: 8
                         y: 8
                         width: parent.width - 16
-                        placeholder: "Автоопределение (опционально путь к JSON Matugen)"
+                        placeholder: "Путь к JSON-файлу Matugen (необязательно)"
                         text: AppSettings.matugenColorsPath
                         onAccepted: AppSettings.matugenColorsPath = text
                     }
@@ -622,7 +622,7 @@ Item {
                         y: path.y + path.height + 8
                         variant: TextButton.Tonal
                         symbol: "refresh"
-                        text: "Автопоиск"
+                        text: "Найти автоматически"
                         onClicked: {
                             path.text = "";
                             AppSettings.matugenColorsPath = "";
@@ -640,7 +640,7 @@ Item {
                 }
 
                 ConfigSwitch {
-                    text: "Декоративные стикеры на фоне страниц"
+                    text: "Стикеры на фоне"
                     enabled: !AppSettings.noShapes
                     checked: AppSettings.stickersEnabled
                     onToggledTo: (checked) => AppSettings.stickersEnabled = checked
@@ -650,14 +650,14 @@ Item {
                     text: root.normalizedPreset === "custom"
                         ? ("Своя палитра Material 3 (" + AppSettings.customAccentColor + ", " + AppSettings.customSchemeVariant + ").")
                         : (root.normalizedPreset.startsWith("user:")
-                            ? "Используется сохранённая пользовательская тема."
+                            ? "Сохранённая тема"
                             : (root.normalizedPreset !== "auto"
-                                ? "Используется встроенный пресет цветов."
+                                ? "Встроенная тема"
                                 : (Theme.usingSystemScheme
                                     ? ("Системная схема: " + Theme.systemSchemePath + " (обновляется автоматически)")
                                     : (AppSettings.matugenColorsPath.length > 0
                                         ? ("Файл схемы не найден по пути: " + AppSettings.matugenColorsPath)
-                                        : "Автоматически подбирает цвета по обоям или системному акценту."))))
+                                        : "Цвета зависят от обоев или акцентного цвета системы"))))
                 }
             }
 

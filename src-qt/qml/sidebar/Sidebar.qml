@@ -9,7 +9,10 @@ Item {
     property bool settingsSelected: false
     readonly property int activePage: settingsSelected ? -1 : (UiState.activeModPageId.length > 0 ? -1 : Backend.page)
     property bool compact: false
-    property real expandedWidth: 220
+    readonly property int compactWidth: 88
+    readonly property int minimumExpandedWidth: 240
+    readonly property int maximumExpandedWidth: 360
+    property real expandedWidth: minimumExpandedWidth
     property bool resizing: false
     property bool toggleVisible: true
     readonly property bool isCompact: compact
@@ -17,10 +20,10 @@ Item {
     signal navigationRequested()
     signal toggleCompactRequested()
 
-    implicitWidth: isCompact ? 72 : Math.max(160, Math.min(340, expandedWidth))
+    implicitWidth: isCompact ? compactWidth : Math.max(minimumExpandedWidth, Math.min(maximumExpandedWidth, expandedWidth))
 
     Behavior on implicitWidth {
-        enabled: !Appearance.performanceMode && !root.resizing
+        enabled: !Appearance.performanceMode && !Appearance.reduceMotion && !root.resizing
         ElementMove {}
     }
 
@@ -32,7 +35,7 @@ Item {
         Item {
             visible: root.toggleVisible
             Layout.fillWidth: true
-            Layout.preferredHeight: 30
+            Layout.preferredHeight: 36
 
             StyledText {
                 opacity: root.isCompact ? 0 : 1
@@ -57,15 +60,15 @@ Item {
                 id: collapseToggle
                 x: root.isCompact ? Math.round((parent.width - width) / 2) : (parent.width - width)
                 anchors.verticalCenter: parent.verticalCenter
-                symbol: "chevron_left"
-                iconRotation: root.isCompact ? 180 : 0
-                size: 28
-                iconSize: 18
+                symbol: root.isCompact ? "left_panel_open" : "left_panel_close"
+                size: 36
+                iconSize: 22
+                Accessible.name: tooltip
                 tooltip: root.isCompact ? qsTr("Развернуть меню") : qsTr("Свернуть меню")
                 onClicked: root.toggleCompactRequested()
 
                 Behavior on x {
-                    enabled: !Appearance.performanceMode && !root.resizing
+                    enabled: !Appearance.performanceMode && !Appearance.reduceMotion && !root.resizing
                     ElementMove {}
                 }
             }
@@ -234,7 +237,7 @@ Item {
 
                     Item {
                         id: pinnedSection
-                        readonly property bool expanded: AppSettings.pinnedPlaylistsExpanded && Backend.pinnedPlaylists.length > 0
+                        readonly property bool expanded: !root.isCompact && AppSettings.pinnedPlaylistsExpanded && Backend.pinnedPlaylists.length > 0
                         width: parent.width
                         height: expanded ? pinnedColumn.implicitHeight + 3 : 0
                         visible: height > 0

@@ -23,6 +23,7 @@ public:
 
     Q_INVOKABLE void attach(QWindow *window, bool nativeTitleBar);
     Q_INVOKABLE void setNativeTitleBar(QWindow *window, bool enabled);
+    Q_INVOKABLE void setSidebarResizeCursor(bool active);
     Q_INVOKABLE void updateTheme(QWindow *window, const QColor &background);
 
 protected:
@@ -37,6 +38,7 @@ private:
     QPointer<QWindow> m_window;
     QColor m_background;
     bool m_trayAvailable = false;
+    bool m_sidebarResizeCursor = false;
     std::unique_ptr<Native> m_native;
 };
 

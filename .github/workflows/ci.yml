@@ -167,7 +167,7 @@ jobs:
             --input "$root\dist" `
             --stub $stubExe `
             --output "$root\ymusic-setup-windows-x86_64.exe" `
-            --version "0.3.0"
+            --version "0.4.0"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build single-file portable EXE (NSIS)

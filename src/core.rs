@@ -233,6 +233,12 @@ pub struct ArtistViewInfo {
     pub genres: String,
     pub stats: String,
     pub cover_uri: Option<String>,
+    #[serde(default)]
+    pub tracks_total: u64,
+    #[serde(default)]
+    pub tracks_next_page: u32,
+    #[serde(default)]
+    pub tracks_has_more: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -330,6 +336,7 @@ pub struct State {
     pub cards: Vec<CardTarget>,
     pub viewed_artist_id: Option<(String, String)>,
     pub viewed_artist: Option<ArtistViewInfo>,
+    pub artist_tracks_loading_more: bool,
     pub list: Vec<Track>,
     pub queue: Vec<Track>,
     pub current: Option<usize>,
@@ -2158,7 +2165,11 @@ impl YMusicCore {
                 self.ynison.set_config(enabled, device_name);
             }
             "ynison_select_device" => {
-                if let Some(id) = cmd["deviceId"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(id) = cmd["deviceId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
                     if id == self.ynison.device_id() && self.ynison.is_self_active() {
                         self.push_ynison_state(true);
                     } else {
@@ -2181,7 +2192,10 @@ impl YMusicCore {
                 }
             }
             "ynison_remote_volume" => {
-                if let Some(id) = cmd["deviceId"].as_str().map(str::trim).filter(|s| !s.is_empty())
+                if let Some(id) = cmd["deviceId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
                     && let Some(vol) = cmd["volume"].as_f64()
                 {
                     self.ynison.remote_volume(id.to_string(), vol);
@@ -2217,62 +2231,69 @@ impl YMusicCore {
                 let Some(api) = self.api() else { return };
                 let this = self.clone();
                 self.rt_handle.spawn(async move {
-                    let (suggest_res, tracks_res) = tokio::join!(
-                        api.search_suggest_rich(&part),
-                        api.search_filtered_page(&part, "track", 0)
-                    );
-                    let suggestions = suggest_res
-                        .as_ref()
-                        .map(|r| r.suggestions.clone())
-                        .unwrap_or_default();
-                    let best_raw = suggest_res
-                        .as_ref()
-                        .ok()
-                        .and_then(|r| r.best.clone())
-                        .or_else(|| tracks_res.as_ref().ok().and_then(|r| r.best.clone()));
-
-                    let mut quick_tracks: Vec<Track> = Vec::new();
-                    let mut seen_ids = HashSet::new();
-                    if let Some(api::SearchBest::Track(ref bt)) = best_raw {
-                        seen_ids.insert(bt.id.clone());
-                        quick_tracks.push(bt.clone());
-                    }
-                    if let Ok(ref tr) = tracks_res {
-                        for t in &tr.tracks {
-                            if quick_tracks.len() >= 5 {
-                                break;
+                    let suggest = api.search_suggest_rich(&part);
+                    let tracks = api.search_filtered_page(&part, "track", 0);
+                    tokio::pin!(suggest, tracks);
+                    let mut hints = api::SearchSuggestResult::default();
+                    let mut results = api::SearchResults::default();
+                    let (mut hints_done, mut tracks_done) = (false, false);
+                    // Publish the first useful response while the other request is pending.
+                    while !hints_done || !tracks_done {
+                        tokio::select! {
+                            response = &mut suggest, if !hints_done => {
+                                hints_done = true;
+                                hints = response.unwrap_or_default();
                             }
-                            if seen_ids.insert(t.id.clone()) {
-                                quick_tracks.push(t.clone());
+                            response = &mut tracks, if !tracks_done => {
+                                tracks_done = true;
+                                results = response.unwrap_or_default();
                             }
                         }
-                    }
-
-                    let quick_best = best_raw.filter(|b| !matches!(b, api::SearchBest::Track(_)));
-                    let (payload_tracks, payload_best, history) = {
-                        let mut st = this.state.lock();
-                        if st.search_suggest_seq != seq {
-                            return;
+                        let best_raw = hints.best.clone().or_else(|| results.best.clone());
+                        let mut quick_tracks: Vec<Track> = Vec::new();
+                        let mut seen_ids = HashSet::new();
+                        if let Some(api::SearchBest::Track(ref bt)) = best_raw {
+                            seen_ids.insert(bt.id.clone());
+                            quick_tracks.push(bt.clone());
                         }
-                        st.quick_search_tracks = quick_tracks.clone();
-                        st.quick_search_best = quick_best.clone();
-                        let pt = quick_tracks_payload(&quick_tracks, &st.liked_ids);
-                        let pb = quick_best
-                            .as_ref()
-                            .map(|b| search_best_payload(b, &st.liked_ids))
-                            .unwrap_or(serde_json::Value::Null);
-                        (pt, pb, st.search_history.clone())
-                    };
-                    this.send_feature(
-                        "search_suggest",
-                        serde_json::json!({
-                            "part": part,
-                            "suggestions": suggestions,
-                            "tracks": payload_tracks,
-                            "best": payload_best,
-                            "history": history,
-                        }),
-                    );
+                        if tracks_done {
+                            for t in &results.tracks {
+                                if quick_tracks.len() >= 5 {
+                                    break;
+                                }
+                                if seen_ids.insert(t.id.clone()) {
+                                    quick_tracks.push(t.clone());
+                                }
+                            }
+                        }
+
+                        let quick_best =
+                            best_raw.filter(|b| !matches!(b, api::SearchBest::Track(_)));
+                        let (payload_tracks, payload_best, history) = {
+                            let mut st = this.state.lock();
+                            if st.search_suggest_seq != seq {
+                                return;
+                            }
+                            st.quick_search_tracks = quick_tracks.clone();
+                            st.quick_search_best = quick_best.clone();
+                            let pt = quick_tracks_payload(&quick_tracks, &st.liked_ids);
+                            let pb = quick_best
+                                .as_ref()
+                                .map(|b| search_best_payload(b, &st.liked_ids))
+                                .unwrap_or(serde_json::Value::Null);
+                            (pt, pb, st.search_history.clone())
+                        };
+                        this.send_feature(
+                            "search_suggest",
+                            serde_json::json!({
+                                "part": part,
+                                "suggestions": hints.suggestions,
+                                "tracks": payload_tracks,
+                                "best": payload_best,
+                                "history": history,
+                            }),
+                        );
+                    }
                 });
             }
             "play_quick_track" => {
@@ -2386,6 +2407,9 @@ impl YMusicCore {
             }
             "search_more" => {
                 self.search_more();
+            }
+            "artist_tracks_more" => {
+                self.load_more_artist_tracks();
             }
             "open_chart" => {
                 self.open_chart();
@@ -2771,11 +2795,8 @@ impl YMusicCore {
         info: api::StreamInfo,
         path: &std::path::Path,
     ) -> anyhow::Result<api::StreamInfo> {
-        let refresh = Self::make_refresh_urls_fn(
-            api.clone(),
-            track_id.to_string(),
-            quality.to_string(),
-        );
+        let refresh =
+            Self::make_refresh_urls_fn(api.clone(), track_id.to_string(), quality.to_string());
         cache::download_to_file_resilient(api.http(), info.urls.clone(), Some(refresh), path)
             .await?;
         Ok(info)
@@ -3103,7 +3124,11 @@ impl YMusicCore {
         let settings = config::load_settings();
         core.lastfm.load_initial(&settings);
         let ynison_dev_id = core.ynison.load_initial(&settings);
-        if settings.ynison_device_id.as_deref().is_none_or(|s| s.trim().is_empty()) {
+        if settings
+            .ynison_device_id
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty())
+        {
             let dev_id_for_cfg = ynison_dev_id;
             config::update_settings(|s| s.ynison_device_id = Some(dev_id_for_cfg));
         }
@@ -3757,6 +3782,9 @@ impl YMusicCore {
             yandex_ai_reduction,
             ai_strict_tracks,
             show_ai_labels,
+            artist_tracks_has_more,
+            artist_tracks_loading_more,
+            artist_tracks_total,
         ) = {
             let st = self.state.lock();
             let (key, pinned, own) = match &st.active_playlist {
@@ -3814,6 +3842,9 @@ impl YMusicCore {
                 st.yandex_ai_reduction,
                 st.ai_strict_tracks,
                 st.show_ai_labels,
+                st.viewed_artist.as_ref().is_some_and(|a| a.tracks_has_more),
+                st.artist_tracks_loading_more,
+                st.viewed_artist.as_ref().map_or(0, |a| a.tracks_total),
             )
         };
         self.send_feature(
@@ -3833,6 +3864,9 @@ impl YMusicCore {
                 "yandex_ai_reduction": yandex_ai_reduction,
                 "ai_strict_tracks": ai_strict_tracks,
                 "show_ai_labels": show_ai_labels,
+                "artist_tracks_has_more": artist_tracks_has_more,
+                "artist_tracks_loading_more": artist_tracks_loading_more,
+                "artist_tracks_total": artist_tracks_total,
             }),
         );
     }
@@ -3934,6 +3968,7 @@ impl YMusicCore {
             st.view_id += 1;
             st.page = page;
             st.active_view_key = key.map(str::to_string);
+            st.artist_tracks_loading_more = false;
             if !is_playlist {
                 st.active_playlist = None;
             }
@@ -4823,37 +4858,36 @@ impl YMusicCore {
     }
 
     pub fn open_or_start_wave(self: Arc<Self>, seed: String, title: String) {
-        let existing = {
-            let mut st = self.state.lock();
-            if let Some(w) = st
-                .wave
-                .as_ref()
-                .filter(|w| (seed == "user:onyourwave" || w.seed == seed) && !w.tracks.is_empty())
+        let existing =
             {
-                let tracks = w.tracks.clone();
-                let w_title = w.title.clone();
-                let cache_key = w.cache_key();
-                st.view_id += 1;
-                st.page = 1;
-                st.active_view_key = Some(cache_key);
-                st.collection_downloadable = false;
-                st.view_cover_uri = None;
-                let view = st.view_id;
-                st.cards.clear();
-                st.viewed_artist_id = None;
-                st.viewed_artist = None;
-                let tracks_p: Vec<TrackItemPayload> = tracks
-                    .iter()
-                    .map(|t| track_payload(t, &st.liked_ids))
-                    .collect();
-                st.list = tracks;
-                let cur = current_list_index(&st);
-                let selected = active_wave_selected(&st);
-                Some((view, w_title, tracks_p, cur, selected))
-            } else {
-                None
-            }
-        };
+                let mut st = self.state.lock();
+                if let Some(w) = st.wave.as_ref().filter(|w| {
+                    (seed == "user:onyourwave" || w.seed == seed) && !w.tracks.is_empty()
+                }) {
+                    let tracks = w.tracks.clone();
+                    let w_title = w.title.clone();
+                    let cache_key = w.cache_key();
+                    st.view_id += 1;
+                    st.page = 1;
+                    st.active_view_key = Some(cache_key);
+                    st.collection_downloadable = false;
+                    st.view_cover_uri = None;
+                    let view = st.view_id;
+                    st.cards.clear();
+                    st.viewed_artist_id = None;
+                    st.viewed_artist = None;
+                    let tracks_p: Vec<TrackItemPayload> = tracks
+                        .iter()
+                        .map(|t| track_payload(t, &st.liked_ids))
+                        .collect();
+                    st.list = tracks;
+                    let cur = current_list_index(&st);
+                    let selected = active_wave_selected(&st);
+                    Some((view, w_title, tracks_p, cur, selected))
+                } else {
+                    None
+                }
+            };
 
         if let Some((_view, w_title, tracks_p, cur, selected)) = existing {
             self.send_view_feature();
@@ -5614,12 +5648,18 @@ impl YMusicCore {
                         page.albums.into_iter().map(CardTarget::Album).collect();
                     cards.extend(page.similar_artists.into_iter().map(CardTarget::Artist));
                     let artist_meta = Some((page.artist.id.clone(), name.clone()));
+                    let popular_count = page.popular_tracks.len() as u64;
+                    let tracks_has_more = page.tracks_total > popular_count
+                        || (page.tracks_total == 0 && popular_count >= 10);
                     let artist_view = Some(ArtistViewInfo {
                         id: page.artist.id.clone(),
                         name: name.clone(),
                         genres: genres.clone(),
                         stats: page.artist.stats.clone(),
                         cover_uri: page.artist.cover_uri.clone(),
+                        tracks_total: page.tracks_total.max(popular_count),
+                        tracks_next_page: 0,
+                        tracks_has_more,
                     });
                     this.apply_cached_view(
                         view,
@@ -5636,6 +5676,137 @@ impl YMusicCore {
                 Err(e) => {
                     this.finish_fetching_view(&key, false);
                     this.view_failed(view, "Артист", e);
+                }
+            }
+        });
+    }
+
+    pub fn load_more_artist_tracks(self: Arc<Self>) {
+        const PAGE_SIZE: u32 = 50;
+        let (artist_id, view, cache_key, start_page, known_ids) = {
+            let mut st = self.state.lock();
+            if st.page != 6 || st.artist_tracks_loading_more {
+                return;
+            }
+            let Some((artist_id, start_page)) = st
+                .viewed_artist
+                .as_ref()
+                .filter(|info| !info.id.is_empty() && info.tracks_has_more)
+                .map(|info| (info.id.clone(), info.tracks_next_page))
+            else {
+                return;
+            };
+            st.artist_tracks_loading_more = true;
+            let known: HashSet<String> = st.list.iter().map(|t| t.id.clone()).collect();
+            let cache_key = format!("artist:{artist_id}");
+            (artist_id, st.view_id, cache_key, start_page, known)
+        };
+        let Some(api) = self.api() else {
+            self.state.lock().artist_tracks_loading_more = false;
+            self.send_view_feature();
+            return;
+        };
+        self.send_view_feature();
+
+        let this = self.clone();
+        self.rt_handle.spawn(async move {
+            let mut page_idx = start_page;
+            let mut collected: Vec<Track> = Vec::new();
+            let mut seen = known_ids;
+            let mut last_total: u64 = 0;
+            let mut has_more = false;
+            let mut attempts = 0u32;
+
+            let result: anyhow::Result<()> = loop {
+                match api.artist_tracks(&artist_id, page_idx, PAGE_SIZE).await {
+                    Ok(resp) => {
+                        if resp.total > 0 {
+                            last_total = resp.total;
+                        }
+                        has_more = resp.has_more;
+                        page_idx = resp.page.saturating_add(1);
+                        for track in resp.tracks {
+                            if seen.insert(track.id.clone()) {
+                                collected.push(track);
+                            }
+                        }
+                        attempts += 1;
+                        if !collected.is_empty() || !has_more || attempts >= 3 {
+                            break Ok(());
+                        }
+                    }
+                    Err(e) => break Err(e),
+                }
+            };
+
+            match result {
+                Ok(()) => {
+                    let update = {
+                        let mut st = this.state.lock();
+                        st.artist_tracks_loading_more = false;
+                        let matches_view = st.view_id == view
+                            && st.active_view_key.as_deref() == Some(cache_key.as_str());
+                        if !matches_view {
+                            None
+                        } else {
+                            let existing_ids: HashSet<String> =
+                                st.list.iter().map(|t| t.id.clone()).collect();
+                            let mut appended: Vec<Track> = Vec::new();
+                            for t in collected {
+                                if !existing_ids.contains(&t.id) {
+                                    appended.push(t.clone());
+                                    st.list.push(t);
+                                }
+                            }
+                            let list_len = st.list.len() as u64;
+                            if let Some(info) = &mut st.viewed_artist {
+                                info.tracks_next_page = page_idx;
+                                if last_total > 0 {
+                                    info.tracks_total = last_total.max(list_len);
+                                } else {
+                                    info.tracks_total = info.tracks_total.max(list_len);
+                                }
+                                info.tracks_has_more = has_more;
+                            }
+                            let list_snapshot = st.list.clone();
+                            let artist_view_snapshot = st.viewed_artist.clone();
+                            let updated_cache = if let Some(cached) = st.views.get_mut(&cache_key) {
+                                cached.tracks = list_snapshot;
+                                cached.artist_view = artist_view_snapshot;
+                                Some(cached.clone())
+                            } else {
+                                None
+                            };
+                            let tracks_p: Vec<TrackItemPayload> = st
+                                .list
+                                .iter()
+                                .map(|t| track_payload(t, &st.liked_ids))
+                                .collect();
+                            let cur = current_list_index(&st);
+                            Some((tracks_p, cur, appended, updated_cache))
+                        }
+                    };
+                    if let Some((tracks_p, cur, appended, updated_cache)) = update {
+                        if let Some(cached) = updated_cache {
+                            cache::save_view(&cache_key, &cached);
+                        }
+                        this.send_event(
+                            EVENT_TRACKS_LOADED,
+                            &TracksPayload {
+                                tracks: tracks_p,
+                                current_index: cur,
+                            },
+                        );
+                        if !appended.is_empty() {
+                            this.spawn_ai_verification(appended);
+                        }
+                    }
+                    this.send_view_feature();
+                }
+                Err(e) => {
+                    this.state.lock().artist_tracks_loading_more = false;
+                    this.send_view_feature();
+                    this.error(format!("Не удалось загрузить треки артиста: {e}"));
                 }
             }
         });
@@ -8027,7 +8198,13 @@ impl YMusicCore {
                             let bare = raw_id.split(':').next().unwrap_or(raw_id);
                             t.id == bare
                         });
-                    (same, st.current, st.playing, st.position_secs, st.api.clone())
+                    (
+                        same,
+                        st.current,
+                        st.playing,
+                        st.position_secs,
+                        st.api.clone(),
+                    )
                 };
                 if same_queue && current_index < track_ids.len() {
                     if cur_idx == Some(current_index) {
@@ -8063,8 +8240,11 @@ impl YMusicCore {
                     } else if paused {
                         self.apply_remote_paused_track(current_index, pos_secs);
                     } else {
-                        self.clone()
-                            .play_index_at(current_index, false, (pos_secs > 0.5).then_some(pos_secs));
+                        self.clone().play_index_at(
+                            current_index,
+                            false,
+                            (pos_secs > 0.5).then_some(pos_secs),
+                        );
                     }
                     return;
                 }
@@ -8107,8 +8287,11 @@ impl YMusicCore {
                     if paused {
                         this.apply_remote_paused_track(idx, pos_secs);
                     } else {
-                        this.clone()
-                            .play_index_at(idx, false, (pos_secs > 0.5).then_some(pos_secs));
+                        this.clone().play_index_at(
+                            idx,
+                            false,
+                            (pos_secs > 0.5).then_some(pos_secs),
+                        );
                     }
                 });
             }

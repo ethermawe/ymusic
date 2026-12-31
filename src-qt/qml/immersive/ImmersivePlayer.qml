@@ -479,7 +479,7 @@ FocusScope {
             y: Math.max(18, (AppSettings.windowControlsOnRight ? root.windowControlsTopInset : 0) + 6)
             scheme: root.scheme
             segmentHeight: 30
-            horizontalPadding: 12
+            horizontalPadding: 15
             iconSize: 19
             trackColor: Qt.rgba(1, 1, 1, 0.12)
             indicatorColor: Qt.rgba(1, 1, 1, 0.92)

@@ -129,7 +129,6 @@ Flickable {
         id: bentoTile
 
         property string title: ""
-        property string subtitle: ""
         property string symbol: "music_note"
         property string iconShape: "cookie9"
         property bool keepsShape: false
@@ -190,13 +189,13 @@ Flickable {
                 Layout.fillWidth: true
 
                 ShapeIcon {
-                    size: 36
-                    iconSize: 18
+                    size: 44
+                    iconSize: 22
                     shape: bentoTile.iconShape
                     keepsShape: bentoTile.keepsShape
                     symbol: bentoTile.symbol
-                    color: Qt.alpha(bentoTile.contentColor, 0.14)
-                    iconColor: bentoTile.contentColor
+                    color: Appearance.colors.secondaryContainer
+                    iconColor: Appearance.colors.onSecondaryContainer
                     hovered: bentoTile.hovered
                 }
 
@@ -217,27 +216,13 @@ Flickable {
 
             Item { Layout.fillHeight: true }
 
-            ColumnLayout {
+            StyledText {
                 Layout.fillWidth: true
-                spacing: 2
-
-                StyledText {
-                    Layout.fillWidth: true
-                    text: bentoTile.title
-                    elide: Text.ElideRight
-                    font.pixelSize: 15
-                    font.weight: Font.DemiBold
-                    color: bentoTile.contentColor
-                }
-
-                StyledText {
-                    Layout.fillWidth: true
-                    visible: text.length > 0
-                    text: bentoTile.subtitle
-                    elide: Text.ElideRight
-                    font.pixelSize: 12
-                    color: Qt.alpha(bentoTile.contentColor, 0.76)
-                }
+                text: bentoTile.title
+                elide: Text.ElideRight
+                font.pixelSize: bentoTile.width < 172 ? 15 : 18
+                font.weight: Font.DemiBold
+                color: bentoTile.contentColor
             }
         }
 
@@ -738,8 +723,10 @@ Flickable {
             // Left: M3 Expressive Now Playing Hero Player
             Rectangle {
                 id: spotlightCard
-                readonly property int innerPad: root.narrow ? 16 : 22
-                readonly property int artRadius: Math.max(10, root.heroOuterRadius - innerPad)
+                readonly property int innerPad: root.narrow ? 16 : 24
+                readonly property int artRadius: Math.round(16 * AppSettings.roundingScale)
+                readonly property bool showRecord: Backend.hasTrack && !AppSettings.noShapes
+                    && !Appearance.performanceMode && root.heroLeftWidth >= 640 && !root.narrow
 
                 Layout.fillWidth: true
                 Layout.preferredWidth: root.heroLeftWidth
@@ -826,12 +813,13 @@ Flickable {
                     anchors.leftMargin: spotlightCard.innerPad
                     anchors.rightMargin: spotlightCard.innerPad
                     columns: root.narrow ? 1 : 2
-                    columnSpacing: 24
+                    columnSpacing: 28
                     rowSpacing: 16
 
                     Item {
                         id: spotlightArtBox
-                        Layout.preferredWidth: root.narrow ? 128 : 192
+                        Layout.preferredWidth: root.narrow ? 148 : (root.heroLeftWidth >= 740 ? 220 : 184)
+                        Layout.rightMargin: spotlightCard.showRecord ? 68 : 0
                         Layout.preferredHeight: Layout.preferredWidth
                         Layout.alignment: root.narrow ? Qt.AlignLeft : Qt.AlignVCenter
                         scale: spotlightArtTap.pressed && Backend.hasTrack ? 0.97 : 1.0
@@ -842,6 +830,46 @@ Flickable {
                                 duration: Appearance.motion(180)
                                 easing.type: Easing.BezierSpline
                                 easing.bezierCurve: Appearance.curves.expressiveFastSpatial
+                            }
+                        }
+
+                        // The sleeve stays put while the record slides out on hover.
+                        Canvas {
+                            visible: spotlightCard.showRecord
+                            width: parent.width - 8
+                            height: width
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: spotlightArtHover.hovered ? 84 : 68
+                            Behavior on x {
+                                enabled: !Appearance.reduceMotion && !Appearance.performanceMode
+                                NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                            }
+                            onPaint: {
+                                const ctx = getContext("2d");
+                                const r = width / 2;
+                                ctx.reset();
+                                ctx.translate(r, r);
+                                ctx.beginPath();
+                                ctx.arc(0, 0, r, 0, Math.PI * 2);
+                                ctx.fillStyle = "#101014";
+                                ctx.fill();
+                                ctx.clip();
+                                for (let i = 0; i < 2; ++i) {
+                                    ctx.rotate(i ? 1.15 : -0.6);
+                                    const light = ctx.createLinearGradient(0, -24, 0, 24);
+                                    light.addColorStop(0, "transparent");
+                                    light.addColorStop(0.5, "rgba(211,218,255,0.16)");
+                                    light.addColorStop(1, "transparent");
+                                    ctx.fillStyle = light;
+                                    ctx.fillRect(-r, -24, 2 * r, 48);
+                                }
+                                for (let j = 0; j < 22; ++j) {
+                                    ctx.beginPath();
+                                    ctx.arc(0, 0, r - 2 - j * 2.5, 0, Math.PI * 2);
+                                    ctx.strokeStyle = j % 6 === 0 ? "#45454e" : "#27272e";
+                                    ctx.lineWidth = 0.75;
+                                    ctx.stroke();
+                                }
                             }
                         }
 
@@ -905,7 +933,7 @@ Flickable {
                             text: Backend.hasTrack ? Backend.nowTitle : "Выберите музыку"
                             animateChange: true
                             changeDistanceY: 6
-                            font.pixelSize: root.narrow ? 22 : 28
+                            font.pixelSize: root.narrow ? 24 : (root.heroLeftWidth >= 740 ? 36 : 28)
                             font.weight: Font.Bold
                             maximumLineCount: 1
                             elide: Text.ElideRight
@@ -927,7 +955,7 @@ Flickable {
                             fallbackText: Backend.hasTrack ? Backend.nowArtists : "Запустите Мою волну или выберите подборку ниже"
                             clickable: Backend.hasTrack
                             fallbackClickable: Backend.nowHasArtist
-                            font.pixelSize: 15
+                            font.pixelSize: 16
                             color: Appearance.colors.onSurfaceVariant
                         }
 
@@ -1031,7 +1059,7 @@ Flickable {
                                 burst: Backend.nowLiked ? "" : "hearts"
                                 size: 44
                                 iconSize: 20
-                                tooltip: Backend.nowLiked ? "Убрать из Мне нравится" : "Мне нравится"
+                                tooltip: Backend.nowLiked ? "Убрать из «Мне нравится»" : "Мне нравится"
                                 onClicked: Backend.toggleNowLike()
                             }
 
@@ -1076,16 +1104,36 @@ Flickable {
                             }
                         }
 
-                        MaterialShape {
-                            width: 156
-                            height: 156
+                        Canvas {
                             anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            anchors.rightMargin: -24
-                            anchors.bottomMargin: -32
-                            shape: "cookie9"
-                            color: Qt.alpha(Appearance.colors.onPrimaryContainer, 0.10)
-                            spinRate: (!Appearance.reduceMotion && Backend.playing) ? 0.05 : 0
+                            anchors.rightMargin: 24
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.min(440, Math.max(0, parent.width - 236))
+                            height: parent.height - 16
+                            visible: width >= 96 && !AppSettings.noShapes
+                            readonly property color ink: Appearance.colors.onPrimaryContainer
+                            onInkChanged: requestPaint()
+                            onVisibleChanged: if (visible) requestPaint()
+                            onPaint: {
+                                const ctx = getContext("2d");
+                                ctx.reset();
+                                ctx.strokeStyle = ink;
+                                ctx.lineWidth = 1.5;
+                                ctx.lineCap = "round";
+                                for (let i = 0; i < 18; ++i) {
+                                    const t = i / 17;
+                                    ctx.globalAlpha = 0.16 + 0.34 * t;
+                                    ctx.beginPath();
+                                    ctx.moveTo(0, height * 0.5);
+                                    ctx.bezierCurveTo(width * 0.24, height * (0.5 + t * 0.85),
+                                                      width * 0.26, height * (-0.44 + t * 0.84),
+                                                      width * 0.54, height * (0.32 + 0.36 * t));
+                                    ctx.bezierCurveTo(width * 0.76, height * (1.44 - t * 0.84),
+                                                      width * 0.84, height * (0.5 - t * 0.85),
+                                                      width, height * 0.5);
+                                    ctx.stroke();
+                                }
+                            }
                         }
 
                         Rectangle {
@@ -1120,14 +1168,14 @@ Flickable {
                             TitleText {
                                 Layout.fillWidth: true
                                 text: "Моя волна"
-                                font.pixelSize: 22
+                                font.pixelSize: waveCard.width >= 440 ? 28 : 22
                                 font.weight: Font.Bold
                                 color: Appearance.colors.onPrimaryContainer
                             }
 
                             StyledText {
                                 Layout.fillWidth: true
-                                text: "Бесконечный поток по вашему вкусу"
+                                text: "Музыка по вашему вкусу"
                                 font.pixelSize: 13
                                 color: Qt.alpha(Appearance.colors.onPrimaryContainer, 0.80)
                                 wrapMode: Text.Wrap
@@ -1155,8 +1203,9 @@ Flickable {
 
                             MaterialSymbol {
                                 anchors.centerIn: parent
-                                text: "my_wave"
-                                iconSize: 24
+                                text: "play_arrow"
+                                fill: 1
+                                iconSize: 28
                                 color: Appearance.colors.onPrimary
                             }
                         }
@@ -1176,12 +1225,11 @@ Flickable {
                         Layout.minimumWidth: 0
                         Layout.preferredWidth: 1
                         title: "Мне нравится"
-                        subtitle: "Любимые треки"
                         symbol: "favorite"
                         iconShape: "heart"
                         keepsShape: true
-                        tileColor: Appearance.colors.tertiaryContainer
-                        contentColor: Appearance.colors.onTertiaryContainer
+                        tileColor: Appearance.colors.surfaceContainerHigh
+                        contentColor: Appearance.colors.onSurface
                         onClicked: Backend.loadLikes()
                     }
 
@@ -1190,18 +1238,17 @@ Flickable {
                         Layout.minimumWidth: 0
                         Layout.preferredWidth: 1
                         title: "Чарт"
-                        subtitle: "Популярное сейчас"
                         symbol: "trending_up"
                         iconShape: "sunny"
-                        tileColor: Appearance.colors.secondaryContainer
-                        contentColor: Appearance.colors.onSecondaryContainer
+                        tileColor: Appearance.colors.surfaceContainerHigh
+                        contentColor: Appearance.colors.onSurface
                         onClicked: Backend.feature({action: "open_chart"})
                     }
                 }
             }
         }
 
-        // Band 2: Editorial Personal Mix Cards ("Собрано для вас")
+        // Band 2: Editorial Personal Mix Cards ("Подборки для вас")
         Column {
             width: parent.width
             visible: root.hasPersonal
@@ -1209,9 +1256,8 @@ Flickable {
 
             SectionHeader {
                 width: parent.width
-                title: "Собрано для вас"
-                symbol: "auto_awesome"
-                iconShape: "sunny"
+                title: "Подборки для вас"
+                showDivider: false
             }
 
             GridLayout {
@@ -1248,8 +1294,7 @@ Flickable {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     title: "Ваши плейлисты"
-                    symbol: "queue_music"
-                    iconShape: "clover4"
+                    showDivider: false
                     showsSeeAll: true
                     onSeeAll: Backend.loadPlaylists()
                 }
@@ -1297,8 +1342,7 @@ Flickable {
             SectionHeader {
                 width: parent.width
                 title: "Новинки и альбомы"
-                symbol: "new_releases"
-                iconShape: "bun"
+                showDivider: false
                 showsSeeAll: root.currentShowcaseTab ? root.currentShowcaseTab.showsSeeAll : false
                 onSeeAll: {
                     if (!root.currentShowcaseTab) return;
@@ -1372,8 +1416,7 @@ Flickable {
             SectionHeader {
                 width: parent.width
                 title: "Недавно прослушано"
-                symbol: "history"
-                iconShape: "cookie9"
+                showDivider: false
                 showsSeeAll: Backend.history.count > 0
                 seeAllText: "Очистить"
                 seeAllSymbol: "delete_sweep"

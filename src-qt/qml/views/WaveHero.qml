@@ -509,13 +509,11 @@ FocusScope {
                         NumberAnimation { duration: Appearance.duration(140); easing.type: Easing.OutCubic }
                     }
 
-                    SpectrumView {
+                    CompactMeter {
                         anchors.centerIn: parent
-                        kind: SpectrumView.Compact
-                        sensitivity: AppSettings.visualizerSensitivity
                         active: visible && root.visible
-                        width: 18
-                        height: 14
+                        width: 30
+                        height: 34
                         visible: qItem.isCurrent && Backend.playing && !qItem.hovered && !Appearance.reduceMotion
                             && AppSettings.visualizersEnabled && AppSettings.playerBarVisualizer
                     }
@@ -1135,7 +1133,7 @@ FocusScope {
                 y: orbColumn.y + coreStage.y + (coreStage.height - height) * 0.5
                 width: root.stageOrbDiameter * 1.24
                 height: width
-                intensity: root.wavePlaying ? (0.34 + root.smoothOuterEnergy * 0.28) : 0.24
+                intensity: root.wavePlaying ? (0.16 + root.smoothOuterEnergy * 0.16) : 0.12
                 glowRadius: 96
                 cornerRadius: width / 2
                 circular: true
@@ -1155,7 +1153,7 @@ FocusScope {
                 y: orbColumn.y + coreStage.y + (coreStage.height - height) * 0.5
                 width: root.innerOrbSize * 1.08
                 height: width
-                intensity: root.wavePlaying ? (0.56 + root.smoothMidEnergy * 0.24) : 0.38
+                intensity: root.wavePlaying ? (0.34 + root.smoothMidEnergy * 0.18) : 0.22
                 glowRadius: 54
                 cornerRadius: width / 2
                 circular: true
@@ -1245,7 +1243,7 @@ FocusScope {
                             squiggleFollowsPlayback: true
                             squiggleAmplitudeBoost: 1.25 + root.beatEnergy * 1.15
                             squiggleColor: root.accentPrimary
-                            dim: coreHover.hovered ? 0.24 : 0.34
+                            dim: coreHover.hovered ? 0.40 : 0.48
                             Behavior on dim { ElementMoveFast {} }
                             loading: Backend.listLoading || root.applying
                             source: AppSettings.waveOrbArtwork && root.inWave && Backend.hasCover ? Backend.nowCover : ""
@@ -1271,35 +1269,42 @@ FocusScope {
                         }
 
                         Column {
+                            id: orbControls
                             anchors.centerIn: parent
-                            width: parent.width * 0.84
-                            spacing: root.compact ? 6 : 8
+                            width: parent.width * 0.80
+                            readonly property bool smallOrb: width < 176
+                            spacing: smallOrb ? 4 : 8
 
                             Rectangle {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                width: root.compact ? 54 : 66
+                                width: orbControls.smallOrb ? 40 : 64
                                 height: width
                                 radius: width * 0.5
-                                color: Qt.rgba(1, 1, 1, coreHover.hovered ? 0.28 : 0.18)
+                                color: coreHover.hovered ? Appearance.colors.primaryHover : Appearance.colors.primary
                                 border.width: 1
-                                border.color: Qt.rgba(1, 1, 1, 0.42)
+                                border.color: Qt.alpha(Appearance.colors.onPrimary, 0.12)
                                 Behavior on color { ElementMoveFastColor {} }
 
                                 MaterialSymbol {
                                     anchors.centerIn: parent
                                     text: root.applying || Backend.listLoading ? "hourglass_top"
                                         : (root.wavePlaying ? "pause" : "play_arrow")
-                                    iconSize: root.compact ? 28 : 36
+                                    iconSize: orbControls.smallOrb ? 24 : 36
                                     fill: 1
-                                    color: "white"
+                                    color: Appearance.colors.onPrimary
                                 }
                             }
 
                             TitleText {
+                                id: orbTitle
                                 width: parent.width
                                 horizontalAlignment: Text.AlignHCenter
-                                text: Backend.listTitle || "Моя волна"
-                                font.pixelSize: root.compact ? 22 : 29
+                                text: Backend.listTitle.replace(/^Моя волна\s*·\s*/, "") || "Моя волна"
+                                font.pixelSize: orbControls.smallOrb ? 16 : 24
+                                fontSizeMode: Text.HorizontalFit
+                                minimumPixelSize: orbControls.smallOrb ? 13 : 18
+                                maximumLineCount: orbControls.smallOrb ? 3 : 2
+                                wrapMode: Text.Wrap
                                 font.weight: Font.Bold
                                 color: "white"
                                 style: Text.Raised
@@ -1310,6 +1315,7 @@ FocusScope {
                             StyledText {
                                 width: parent.width
                                 horizontalAlignment: Text.AlignHCenter
+                                visible: orbTitle.lineCount < 3 || root.innerOrbSize >= 180
                                 text: root.applying ? "Подбираем треки…"
                                     : (root.wavePlaying ? "В эфире"
                                     : (root.inWave ? "На паузе" : "Запустить поток"))
@@ -1448,8 +1454,8 @@ FocusScope {
             ListView {
                 id: wheelList
                 anchors.fill: parent
-                topMargin: Math.max(24, Math.round(height * 0.24))
-                bottomMargin: Math.max(24, Math.round(height * 0.24))
+                topMargin: 20
+                bottomMargin: 20
                 spacing: 8
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
@@ -1461,7 +1467,7 @@ FocusScope {
                 layer.enabled: !Appearance.performanceMode
                 layer.effect: ShaderEffect {
                     property variant source
-                    property real edge: 0.14
+                    property real edge: 0.03
                     fragmentShader: "qrc:/shaders/edge_fade.frag.qsb"
                 }
 
@@ -1511,7 +1517,7 @@ FocusScope {
                             radius: Math.max(12, Math.round(22 * AppSettings.roundingScale))
                             opacity: (wheelItem.isActive || wheelItem.hovered)
                                 ? 1.0
-                                : Math.max(0.28, Math.pow(wheelItem.focusFactor, 1.2))
+                                : 0.68 + 0.32 * wheelItem.focusFactor
                             scale: (0.90 + wheelItem.focusFactor * 0.10) * interactionScale
                             transformOrigin: Item.Left
                             color: wheelItem.isActive

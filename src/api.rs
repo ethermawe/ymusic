@@ -133,8 +133,18 @@ pub struct ArtistCard {
 pub struct ArtistPage {
     pub artist: ArtistCard,
     pub popular_tracks: Vec<Track>,
+    pub tracks_total: u64,
     pub albums: Vec<AlbumCard>,
     pub similar_artists: Vec<ArtistCard>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ArtistTracksPage {
+    pub tracks: Vec<Track>,
+    pub page: u32,
+    pub per_page: u32,
+    pub total: u64,
+    pub has_more: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1031,7 +1041,9 @@ impl Api {
                 }
             }
         }
-        let latest_date = latest_iso.or(modified_iso).and_then(format_short_date_ddmmyy);
+        let latest_date = latest_iso
+            .or(modified_iso)
+            .and_then(format_short_date_ddmmyy);
         Ok((parsed, latest_date))
     }
 
@@ -1602,6 +1614,7 @@ impl Api {
             .as_array()
             .map(|arr| arr.iter().filter_map(parse_track).collect())
             .unwrap_or_default();
+        let tracks_total = r["artist"]["counts"]["tracks"].as_u64().unwrap_or(0);
         let mut albums: Vec<AlbumCard> = r["albums"]
             .as_array()
             .map(|arr| arr.iter().filter_map(parse_album).collect())
@@ -1622,9 +1635,31 @@ impl Api {
         Ok(ArtistPage {
             artist,
             popular_tracks,
+            tracks_total,
             albums,
             similar_artists,
         })
+    }
+
+    pub async fn artist_tracks(
+        &self,
+        artist_id: &str,
+        page: u32,
+        page_size: u32,
+    ) -> Result<ArtistTracksPage> {
+        let size = page_size.max(1);
+        let page_str = page.to_string();
+        let size_str = size.to_string();
+        let r = self
+            .get(
+                &format!("/artists/{artist_id}/tracks"),
+                &[
+                    ("page", page_str.as_str()),
+                    ("page-size", size_str.as_str()),
+                ],
+            )
+            .await?;
+        Ok(parse_artist_tracks_page(&r, page, size))
     }
 
     /// Создаёт новую сессию «Моей волны» или радио по сиду (например, `user:onyourwave`, `track:123`, `artist:456`).
@@ -3462,6 +3497,33 @@ fn parse_lrc_with_words(raw: &str) -> (bool, Vec<LyricsLine>) {
     (any_words, lines)
 }
 
+fn parse_artist_tracks_page(r: &Value, requested_page: u32, page_size: u32) -> ArtistTracksPage {
+    let tracks: Vec<Track> = r["tracks"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(parse_track).collect())
+        .unwrap_or_default();
+    let pager = &r["pager"];
+    let per_page = pager["perPage"]
+        .as_u64()
+        .or_else(|| pager["per_page"].as_u64())
+        .unwrap_or(u64::from(page_size.max(1))) as u32;
+    let cur_page = pager["page"].as_u64().unwrap_or(u64::from(requested_page)) as u32;
+    let total = pager["total"].as_u64().unwrap_or(0);
+    let loaded_by_pager = u64::from(cur_page.saturating_add(1)) * u64::from(per_page.max(1));
+    let has_more = if total > 0 {
+        !tracks.is_empty() && loaded_by_pager < total
+    } else {
+        tracks.len() >= page_size.max(1) as usize
+    };
+    ArtistTracksPage {
+        tracks,
+        page: cur_page,
+        per_page,
+        total,
+        has_more,
+    }
+}
+
 #[cfg(test)]
 fn parse_lrc(raw: &str) -> Vec<LyricsLine> {
     parse_lrc_with_words(raw).1
@@ -3772,7 +3834,11 @@ mod tests {
         assert!(legacy_urls[0].starts_with("https://s10vla.storage.yandex.net/get-mp3/"));
         assert!(legacy_urls[1].starts_with("https://s20sas.storage.yandex.net/get-mp3/"));
         assert!(legacy_urls[2].starts_with("https://s30man.storage.yandex.net/get-mp3/"));
-        assert!(legacy_urls.iter().all(|u| u.ends_with("/0005e2a1/abc/track.mp3")));
+        assert!(
+            legacy_urls
+                .iter()
+                .all(|u| u.ends_with("/0005e2a1/abc/track.mp3"))
+        );
     }
 
     #[test]
@@ -4141,5 +4207,40 @@ mod tests {
         );
         assert_eq!(format_short_date_ddmmyy("invalid"), None);
         assert_eq!(format_short_date_ddmmyy("2026/01/01"), None);
+    }
+
+    #[test]
+    fn parses_artist_tracks_pager_and_has_more() {
+        let first = json!({
+            "tracks": [
+                {"id": "1", "title": "One", "durationMs": 100000},
+                {"id": "2", "title": "Two", "durationMs": 120000}
+            ],
+            "pager": {"page": 0, "perPage": 2, "total": 5}
+        });
+        let p0 = parse_artist_tracks_page(&first, 0, 2);
+        assert_eq!(p0.tracks.len(), 2);
+        assert_eq!(p0.page, 0);
+        assert_eq!(p0.per_page, 2);
+        assert_eq!(p0.total, 5);
+        assert!(p0.has_more);
+
+        let last = json!({
+            "tracks": [
+                {"id": "5", "title": "Five", "durationMs": 90000}
+            ],
+            "pager": {"page": 2, "perPage": 2, "total": 5}
+        });
+        let p2 = parse_artist_tracks_page(&last, 2, 2);
+        assert_eq!(p2.tracks.len(), 1);
+        assert_eq!(p2.page, 2);
+        assert!(!p2.has_more);
+
+        let empty = json!({
+            "tracks": [],
+            "pager": {"page": 3, "perPage": 50, "total": 500}
+        });
+        let pe = parse_artist_tracks_page(&empty, 3, 50);
+        assert!(!pe.has_more);
     }
 }

@@ -154,8 +154,12 @@ void YMusicBackend::handleEvent(int eventType, const QString &jsonData) {
             if (obj.contains("yandex_ai_reduction")) m_yandexAiReduction = obj["yandex_ai_reduction"].toBool(false);
             if (obj.contains("ai_strict_tracks")) m_aiStrictTracks = obj["ai_strict_tracks"].toBool(false);
             if (obj.contains("show_ai_labels")) m_showAiLabels = obj["show_ai_labels"].toBool(true);
+            m_artistTracksHasMore = obj["artist_tracks_has_more"].toBool(false);
+            m_artistTracksLoadingMore = obj["artist_tracks_loading_more"].toBool(false);
+            m_artistTracksTotal = obj["artist_tracks_total"].toInt(0);
         }
         else if (type == "search_suggest") {
+            m_searchSuggestPart = obj["part"].toString();
             m_searchSuggestions = obj["suggestions"].toArray().toVariantList();
             m_searchQuickTracks = obj["tracks"].toArray().toVariantList();
             m_searchSuggestBest = obj["best"].isObject() ? obj["best"].toObject().toVariantMap() : QVariantMap();

@@ -185,7 +185,7 @@ public:
     double zoom() const { return std::clamp(m_store.value("ui/zoom", 1.0).toDouble(), 0.75, 1.4); }
     double scrollSpeed() const { return std::clamp(m_store.value("ui/scrollSpeed", 1.8).toDouble(), 0.5, 6.0); }
     bool sidebarCollapsed() const { return m_store.value("ui/sidebarCollapsed", false).toBool(); }
-    double sidebarWidth() const { return std::clamp(m_store.value("ui/sidebarWidth", 220.0).toDouble(), 160.0, 340.0); }
+    double sidebarWidth() const { return std::clamp(m_store.value("ui/sidebarWidth", 240.0).toDouble(), 240.0, 360.0); }
     double rightPanelWidth() const { return std::clamp(m_store.value("ui/rightPanelWidth", 320.0).toDouble(), 200.0, 520.0); }
     bool pinnedPlaylistsExpanded() const { return m_store.value("ui/pinnedPlaylistsExpanded", true).toBool(); }
     bool allPlaylistsExpanded() const { return m_store.value("ui/allPlaylistsExpanded", true).toBool(); }
@@ -480,7 +480,7 @@ public:
         }
     }
     void setSidebarWidth(double value) {
-        const double clamped = std::clamp(value, 160.0, 340.0);
+        const double clamped = std::clamp(value, 240.0, 360.0);
         if (!qFuzzyCompare(clamped, sidebarWidth())) {
             save("ui/sidebarWidth", clamped);
             emit layoutChanged();

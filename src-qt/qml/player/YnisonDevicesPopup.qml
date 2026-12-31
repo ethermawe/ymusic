@@ -8,29 +8,7 @@ T.Popup {
     id: root
 
     property MaterialScheme scheme: Appearance.colors
-    property Item anchorItem: null
-    property Item barItem: null
-
-    function reposition() {
-        if (!anchorItem) return
-        const overlay = T.Overlay.overlay
-        if (!overlay) return
-        const popupW = width > 0 ? width : implicitWidth
-        const popupH = implicitHeight > 0 ? implicitHeight : height
-        const anchorPt = anchorItem.mapToItem(overlay, anchorItem.width, 0)
-        const topSource = barItem || anchorItem
-        const topPt = topSource.mapToItem(overlay, 0, 0)
-        x = Math.max(12, Math.min(overlay.width - popupW - 12, anchorPt.x - popupW))
-        y = Math.max(12, topPt.y - popupH - 10)
-    }
-
-    function openNear(anchor, bar) {
-        anchorItem = anchor || null
-        barItem = bar || null
-        reposition()
-        open()
-        Qt.callLater(reposition)
-    }
+    required property Item barItem
 
     function deviceIcon(deviceType) {
         const t = String(deviceType || "").toUpperCase()
@@ -41,15 +19,15 @@ T.Popup {
         return "devices"
     }
 
-    parent: T.Overlay.overlay
+    // Координаты отсчитываются от кнопки, чтобы повторный клик обрабатывала она сама.
+    x: parent ? parent.width - width : 0
+    y: parent && barItem ? barItem.mapToItem(parent, 0, 0).y - height - 10 : 0
+    margins: 12
     width: 340
     implicitHeight: Math.min(460, contentCol.implicitHeight + topPadding + bottomPadding)
     padding: 16
     focus: true
-    closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
-
-    onImplicitHeightChanged: if (opened) reposition()
-    onHeightChanged: if (opened) reposition()
+    closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutsideParent
 
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Appearance.duration(150); easing.type: Easing.OutCubic }
@@ -103,7 +81,7 @@ T.Popup {
                 spacing: 1
 
                 StyledText {
-                    text: qsTr("Устройства (Ynison)")
+                    text: qsTr("Устройства")
                     font.pixelSize: Appearance.fontSize.normal
                     font.weight: Font.DemiBold
                     color: root.scheme.onSurface

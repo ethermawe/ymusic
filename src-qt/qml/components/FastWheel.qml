@@ -7,7 +7,6 @@ WheelHandler {
     property real pixelsPerNotch: 220
     // Distance (px of content) per 1px of pixelDelta for discrete pixel steps, at 1.0x speed.
     property real pixelScale: 5.0
-    property real lastEventMs: 0
     readonly property real speedMultiplier: AppSettings ? AppSettings.scrollSpeed : 1.8
     // One wheel event never moves more than this share of the viewport, and the queued
     // (not yet travelled) distance never exceeds maxQueuedViewports, so fast spinning
@@ -156,29 +155,24 @@ WheelHandler {
     onWheel: (event) => {
         let flick = root.flickTarget;
         const now = Date.now();
-        const gap = now - root.lastEventMs;
-        root.lastEventMs = now;
 
         const phase = event.phase;
         const hasAngle = event.angleDelta.y !== 0;
         const hasPixel = event.pixelDelta.y !== 0;
 
-        // A genuine touchpad gesture stream carries scroll phases (Begin / Update / Momentum).
-        // NB: the device type alone is NOT enough: some setups (e.g. Hyprland) expose scrolling
-        // as a "TouchPad" yet deliver discrete 15px / 120-unit events with NoScrollPhase.
-        const isStream = phase === Qt.ScrollBegin
-            || phase === Qt.ScrollMomentum
-            || (phase === Qt.ScrollUpdate && gap < 25);
+        // Slow finger movement can leave long gaps between updates. Only unphased
+        // events may use wheel-notch amplification, even if angleDelta is exactly 120.
+        const isStream = phase === Qt.ScrollBegin || phase === Qt.ScrollUpdate
+            || phase === Qt.ScrollMomentum || phase === Qt.ScrollEnd;
 
         let dy = 0;
         let direct = false;
         if (isStream && (hasPixel || hasAngle)) {
-            // Phased touchpad: the compositor / ScrollMomentum already shape the motion, so follow
-            // the fingers 1:1 instead of chasing them with a spring (double smoothing felt laggy).
             direct = true;
-            dy = hasPixel
-                ? event.pixelDelta.y * (root.speedMultiplier / 1.8)
-                : (event.angleDelta.y / 120.0) * root.pixelsPerNotch * root.speedMultiplier;
+            // A subpixel update can round to zero pixels. Use the 15px / 120-unit
+            // fallback without the discrete wheel multiplier.
+            const pixels = hasPixel ? event.pixelDelta.y : event.angleDelta.y / 8.0;
+            dy = pixels * (root.speedMultiplier / 1.8);
         } else if (hasPixel) {
             // Discrete steps (pixel step paired with a whole 120-unit angle, e.g. 15px / 120 from a
             // mouse wheel) accumulate into the spring target so a burst becomes one smooth glide.

@@ -1241,14 +1241,8 @@ mod download_tests {
         assert_eq!(head.total_len, Some(full_audio.len() as u64));
         assert!(!head.is_complete);
 
-        let mut reader = stream_track_from_head(
-            rt.handle(),
-            client,
-            vec![url],
-            None,
-            track_id.clone(),
-            head,
-        );
+        let mut reader =
+            stream_track_from_head(rt.handle(), client, vec![url], None, track_id.clone(), head);
         let mut collected = Vec::new();
         reader.read_to_end(&mut collected).unwrap();
         srv.join().unwrap();
@@ -1292,14 +1286,8 @@ mod download_tests {
             total_len: Some(full_audio.len() as u64),
             is_complete: false,
         };
-        let mut reader = stream_track_from_head(
-            rt.handle(),
-            client,
-            vec![url],
-            None,
-            track_id.clone(),
-            head,
-        );
+        let mut reader =
+            stream_track_from_head(rt.handle(), client, vec![url], None, track_id.clone(), head);
         let mut collected = Vec::new();
         reader.read_to_end(&mut collected).unwrap();
         srv.join().unwrap();
@@ -1347,14 +1335,8 @@ mod download_tests {
         assert_eq!(head.bytes, small_audio);
         assert_eq!(head.total_len, Some(small_audio.len() as u64));
 
-        let mut reader = stream_track_from_head(
-            rt.handle(),
-            client,
-            vec![url],
-            None,
-            track_id.clone(),
-            head,
-        );
+        let mut reader =
+            stream_track_from_head(rt.handle(), client, vec![url], None, track_id.clone(), head);
         assert!(reader.is_done());
         let mut collected = Vec::new();
         reader.read_to_end(&mut collected).unwrap();
@@ -1564,10 +1546,7 @@ pub async fn stream_track_resilient(
 
         let mut req = http.get(&cur_url);
         if !initial.is_empty() {
-            req = req.header(
-                reqwest::header::RANGE,
-                format!("bytes={}-", initial.len()),
-            );
+            req = req.header(reqwest::header::RANGE, format!("bytes={}-", initial.len()));
         }
 
         let send_res = tokio::time::timeout(CONNECT_TIMEOUT, req.send()).await;
@@ -1656,8 +1635,7 @@ pub async fn stream_track_resilient(
         }
 
         let truncated_eof = eof_reached
-            && (initial.len() <= 1024
-                || total_len.is_some_and(|len| (initial.len() as u64) < len));
+            && (initial.len() <= 1024 || total_len.is_some_and(|len| (initial.len() as u64) < len));
         if prebuf_err.is_none() && !truncated_eof {
             break candidate;
         }
@@ -1673,8 +1651,7 @@ pub async fn stream_track_resilient(
         tokio::time::sleep(delay).await;
     };
 
-    let is_complete = (eof_reached
-        && total_len.is_none_or(|len| initial.len() as u64 == len))
+    let is_complete = (eof_reached && total_len.is_none_or(|len| initial.len() as u64 == len))
         || total_len.is_some_and(|len| initial.len() as u64 == len);
     if is_complete && initial.len() > 1024 {
         save_track(&track_id, &initial);
@@ -1782,7 +1759,8 @@ fn spawn_stream_background(
         let mut skip_prefix: u64 = 0;
 
         loop {
-            let resume_from: Option<(u64, String, bool)> = if let Some(ref mut resp) = current_resp {
+            let resume_from: Option<(u64, String, bool)> = if let Some(ref mut resp) = current_resp
+            {
                 match tokio::time::timeout(CHUNK_STALL_TIMEOUT, resp.chunk()).await {
                     Ok(Ok(Some(chunk))) => {
                         let mut slice: &[u8] = &chunk;
@@ -1920,23 +1898,21 @@ fn spawn_stream_background(
                     )
                     .await;
                     match send_res {
-                        Ok(Ok(r)) => match accept_continuation_response(
-                            r,
-                            offset,
-                            expected_now,
-                            &shared_bg,
-                        ) {
-                            Ok((accepted, skip)) => {
-                                current_resp = Some(accepted);
-                                skip_prefix = skip;
-                                bytes_this_leg = 0;
-                                continue;
+                        Ok(Ok(r)) => {
+                            match accept_continuation_response(r, offset, expected_now, &shared_bg)
+                            {
+                                Ok((accepted, skip)) => {
+                                    current_resp = Some(accepted);
+                                    skip_prefix = skip;
+                                    bytes_this_leg = 0;
+                                    continue;
+                                }
+                                Err(auth_exp) => Some((
+                                    "некорректный ответ при докачке аудиопотока".to_string(),
+                                    auth_exp,
+                                )),
                             }
-                            Err(auth_exp) => Some((
-                                "некорректный ответ при докачке аудиопотока".to_string(),
-                                auth_exp,
-                            )),
-                        },
+                        }
                         Ok(Err(e)) => {
                             if e.is_connect() {
                                 crate::dns::invalidate_network_cache();
@@ -1945,7 +1921,10 @@ fn spawn_stream_background(
                         }
                         Err(_) => {
                             crate::dns::invalidate_network_cache();
-                            Some(("таймаут подключения при докачке аудиопотока".to_string(), false))
+                            Some((
+                                "таймаут подключения при докачке аудиопотока".to_string(),
+                                false,
+                            ))
                         }
                     }
                 } else {
@@ -1981,7 +1960,8 @@ fn spawn_stream_background(
                     match send_res {
                         Ok(Ok(r)) => {
                             let expected_now = shared_bg.state.lock().total_len;
-                            match accept_continuation_response(r, offset, expected_now, &shared_bg) {
+                            match accept_continuation_response(r, offset, expected_now, &shared_bg)
+                            {
                                 Ok(pair) => {
                                     resumed = Some(pair);
                                     break;
@@ -2032,7 +2012,10 @@ pub async fn prefetch_track_head(
 ) -> Result<PrefetchedHead> {
     const MAX_RETRIES: u8 = 2;
     let mut pool = UrlPool::new(urls, refresh_urls);
-    anyhow::ensure!(pool.current().is_some(), "нет ссылки для предзагрузки трека");
+    anyhow::ensure!(
+        pool.current().is_some(),
+        "нет ссылки для предзагрузки трека"
+    );
 
     let mut retries = 0u8;
     loop {

@@ -125,6 +125,7 @@ class YMusicBackend : public QObject {
     Q_PROPERTY(bool ynisonIsSelfActive READ ynisonIsSelfActive NOTIFY featuresChanged)
     Q_PROPERTY(QVariantList ynisonDevices READ ynisonDevices NOTIFY featuresChanged)
     Q_PROPERTY(QVariantMap ynisonRemoteTrack READ ynisonRemoteTrack NOTIFY featuresChanged)
+    Q_PROPERTY(QString searchSuggestPart READ searchSuggestPart NOTIFY featuresChanged)
     Q_PROPERTY(QVariantList searchSuggestions READ searchSuggestions NOTIFY featuresChanged)
     Q_PROPERTY(QVariantList searchQuickTracks READ searchQuickTracks NOTIFY featuresChanged)
     Q_PROPERTY(QVariantMap searchSuggestBest READ searchSuggestBest NOTIFY featuresChanged)
@@ -132,6 +133,9 @@ class YMusicBackend : public QObject {
     Q_PROPERTY(QVariantList searchHistory READ searchHistory NOTIFY featuresChanged)
     Q_PROPERTY(bool searchHasMore READ searchHasMore NOTIFY featuresChanged)
     Q_PROPERTY(bool searchLoadingMore READ searchLoadingMore NOTIFY featuresChanged)
+    Q_PROPERTY(bool artistTracksHasMore READ artistTracksHasMore NOTIFY featuresChanged)
+    Q_PROPERTY(bool artistTracksLoadingMore READ artistTracksLoadingMore NOTIFY featuresChanged)
+    Q_PROPERTY(int artistTracksTotal READ artistTracksTotal NOTIFY featuresChanged)
 
 public:
     explicit YMusicBackend(QObject *parent = nullptr);
@@ -243,6 +247,7 @@ public:
     bool ynisonIsSelfActive() const { return m_ynisonIsSelfActive; }
     QVariantList ynisonDevices() const { return m_ynisonDevices; }
     QVariantMap ynisonRemoteTrack() const { return m_ynisonRemoteTrack; }
+    QString searchSuggestPart() const { return m_searchSuggestPart; }
     QVariantList searchSuggestions() const { return m_searchSuggestions; }
     QVariantList searchQuickTracks() const { return m_searchQuickTracks; }
     QVariantMap searchSuggestBest() const { return m_searchSuggestBest; }
@@ -250,6 +255,9 @@ public:
     QVariantList searchHistory() const { return m_searchHistory; }
     bool searchHasMore() const { return m_searchHasMore; }
     bool searchLoadingMore() const { return m_searchLoadingMore; }
+    bool artistTracksHasMore() const { return m_artistTracksHasMore; }
+    bool artistTracksLoadingMore() const { return m_artistTracksLoadingMore; }
+    int artistTracksTotal() const { return m_artistTracksTotal; }
     Q_INVOKABLE void feature(const QVariantMap &command);
 
     // Q_INVOKABLE Actions
@@ -395,6 +403,7 @@ private:
     bool m_ynisonIsSelfActive = false;
     QVariantList m_ynisonDevices;
     QVariantMap m_ynisonRemoteTrack;
+    QString m_searchSuggestPart;
     QVariantList m_searchSuggestions;
     QVariantList m_searchQuickTracks;
     QVariantMap m_searchSuggestBest;
@@ -402,6 +411,9 @@ private:
     QVariantList m_searchHistory;
     bool m_searchHasMore = false;
     bool m_searchLoadingMore = false;
+    bool m_artistTracksHasMore = false;
+    bool m_artistTracksLoadingMore = false;
+    int m_artistTracksTotal = 0;
 
     bool m_loggedIn = false;
     bool m_authReady = false;

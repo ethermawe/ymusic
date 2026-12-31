@@ -16,7 +16,8 @@ pub fn is_mp4_file(path: &Path) -> Result<bool> {
 
 /// Извлекает сырой поток FLAC из контейнера `flac-mp4` (ISO BMFF) без перекодирования.
 pub fn remux_flac_mp4(src: &Path, dst: &Path) -> Result<()> {
-    let mut input = File::open(src).with_context(|| format!("не удалось открыть {}", src.display()))?;
+    let mut input =
+        File::open(src).with_context(|| format!("не удалось открыть {}", src.display()))?;
     let file_len = input.metadata()?.len();
 
     let moov = read_top_level_box(&mut input, file_len, b"moov")?
@@ -24,7 +25,8 @@ pub fn remux_flac_mp4(src: &Path, dst: &Path) -> Result<()> {
 
     let track = parse_flac_track(&moov)?;
 
-    let out_file = File::create(dst).with_context(|| format!("не удалось создать {}", dst.display()))?;
+    let out_file =
+        File::create(dst).with_context(|| format!("не удалось создать {}", dst.display()))?;
     let mut writer = BufWriter::with_capacity(256 * 1024, out_file);
     writer.write_all(b"fLaC")?;
     writer.write_all(&track.dfla_metadata_blocks)?;
@@ -35,7 +37,9 @@ pub fn remux_flac_mp4(src: &Path, dst: &Path) -> Result<()> {
 
     for (offset, size) in track.samples {
         ensure!(
-            offset.checked_add(size as u64).is_some_and(|end| end <= file_len),
+            offset
+                .checked_add(size as u64)
+                .is_some_and(|end| end <= file_len),
             "сэмпл FLAC выходит за пределы MP4-файла"
         );
         if cur_pos != offset {
@@ -127,7 +131,10 @@ fn iter_boxes(mut data: &[u8]) -> Result<Vec<BoxSlice<'_>>> {
             1 => {
                 ensure!(data.len() >= 16, "усечённый 64-битный заголовок бокса");
                 let size64 = u64::from_be_bytes(data[8..16].try_into().unwrap());
-                (usize::try_from(size64).context("размер бокса не помещается в usize")?, 16usize)
+                (
+                    usize::try_from(size64).context("размер бокса не помещается в usize")?,
+                    16usize,
+                )
             }
             n => (n as usize, 8usize),
         };
@@ -171,10 +178,8 @@ fn parse_flac_track(moov: &[u8]) -> Result<FlacTrackInfo> {
         let Some(dfla) = parse_dfla_from_stsd(stsd)? else {
             continue;
         };
-        let stsz = find_box(stbl, b"stsz")?
-            .ok_or_else(|| anyhow!("в stbl отсутствует stsz"))?;
-        let stsc = find_box(stbl, b"stsc")?
-            .ok_or_else(|| anyhow!("в stbl отсутствует stsc"))?;
+        let stsz = find_box(stbl, b"stsz")?.ok_or_else(|| anyhow!("в stbl отсутствует stsz"))?;
+        let stsc = find_box(stbl, b"stsc")?.ok_or_else(|| anyhow!("в stbl отсутствует stsc"))?;
         let chunk_offsets = if let Some(stco) = find_box(stbl, b"stco")? {
             parse_stco(stco)?
         } else if let Some(co64) = find_box(stbl, b"co64")? {
@@ -203,7 +208,10 @@ fn parse_dfla_from_stsd(stsd: &[u8]) -> Result<Option<Vec<u8>>> {
             continue;
         }
         // AudioSampleEntry: 28 байт фиксированных полей перед дочерними боксами.
-        ensure!(entry.payload.len() >= 28, "слишком короткий AudioSampleEntry fLaC");
+        ensure!(
+            entry.payload.len() >= 28,
+            "слишком короткий AudioSampleEntry fLaC"
+        );
         let children = &entry.payload[28..];
         if let Some(dfla) = find_box(children, b"dfLa")? {
             ensure!(dfla.len() >= 4 + 38, "слишком короткий бокс dfLa");
@@ -220,10 +228,16 @@ fn normalize_flac_metadata_blocks(raw: &[u8]) -> Result<Vec<u8>> {
     let mut pos = 0usize;
     let mut last_header_pos = None;
     while pos < out.len() {
-        ensure!(pos + 4 <= out.len(), "усечённый заголовок METADATA_BLOCK в dfLa");
+        ensure!(
+            pos + 4 <= out.len(),
+            "усечённый заголовок METADATA_BLOCK в dfLa"
+        );
         let is_last = (out[pos] & 0x80) != 0;
         let len = u32::from_be_bytes([0, out[pos + 1], out[pos + 2], out[pos + 3]]) as usize;
-        ensure!(pos + 4 + len <= out.len(), "усечённый METADATA_BLOCK в dfLa");
+        ensure!(
+            pos + 4 + len <= out.len(),
+            "усечённый METADATA_BLOCK в dfLa"
+        );
         out[pos] &= 0x7f;
         last_header_pos = Some(pos);
         pos += 4 + len;
@@ -370,10 +384,7 @@ pub fn finalize_exported_audio(path: &Path, codec: &str) -> Result<std::path::Pa
         _ => return Ok(path.to_path_buf()),
     };
 
-    let current_ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
+    let current_ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     if !current_ext.eq_ignore_ascii_case(expected_ext) {
         let corrected = path.with_extension(expected_ext);
         fs::rename(path, &corrected)?;

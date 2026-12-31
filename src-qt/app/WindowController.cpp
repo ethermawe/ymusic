@@ -1,5 +1,6 @@
 #include "app/WindowController.h"
 
+#include <QCursor>
 #include <QEvent>
 #include <QGuiApplication>
 #include <QPlatformSurfaceEvent>
@@ -130,7 +131,19 @@ WindowController::WindowController(QObject *parent)
     , m_native(std::make_unique<Native>()) {
 }
 
-WindowController::~WindowController() = default;
+WindowController::~WindowController() {
+    setSidebarResizeCursor(false);
+}
+
+void WindowController::setSidebarResizeCursor(bool active) {
+    if (active == m_sidebarResizeCursor) return;
+    m_sidebarResizeCursor = active;
+    if (active) {
+        QGuiApplication::setOverrideCursor(QCursor(Qt::SizeHorCursor));
+    } else {
+        QGuiApplication::restoreOverrideCursor();
+    }
+}
 
 void WindowController::attach(QWindow *window, bool nativeTitleBar) {
     if (!window) return;

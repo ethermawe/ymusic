@@ -64,6 +64,11 @@ Item {
         waviness: root.wavy ? 3.5 : 0
         borderWidth: root.current ? 2 : 0
         borderColor: Appearance.colors.primary
+        squiggleColor: Qt.alpha(Appearance.colors.primary, root.hovered || root.current ? 1 : 0.24)
+        Behavior on squiggleColor {
+            enabled: !Appearance.reduceMotion && !Appearance.performanceMode
+            ElementMoveFastColor {}
+        }
         squiggleTurning: root.hovered && !root.calmHover
 
         Behavior on waviness {

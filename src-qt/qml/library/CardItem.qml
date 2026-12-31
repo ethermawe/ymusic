@@ -25,6 +25,8 @@ T.AbstractButton {
     property int titleLines: 2
     property bool wavyOnHover: !circular
     property bool calmHover: false
+    property bool artistRow: false
+    readonly property bool highlighted: hovered || visualFocus
 
     signal secondaryClicked()
 
@@ -42,9 +44,21 @@ T.AbstractButton {
 
     onClicked: Backend.openCard(root.effectiveCardIndex)
 
-    contentItem: Column {
+    background: Rectangle {
+        visible: root.artistRow
+        radius: Appearance.rounding.normal
+        color: root.highlighted ? Appearance.colors.secondaryContainer : Appearance.colors.surfaceContainerHigh
+        Behavior on color { ElementMoveFastColor {} }
+    }
+
+    contentItem: Grid {
         id: column
-        spacing: 8
+        columns: root.artistRow ? 2 : 1
+        padding: root.artistRow ? 8 : 0
+        columnSpacing: 16
+        rowSpacing: root.isArtist ? 12 : 8
+        horizontalItemAlignment: root.isArtist ? Grid.AlignHCenter : Grid.AlignLeft
+        verticalItemAlignment: Grid.AlignVCenter
         scale: (root.calmHover && root.down) ? 0.98 : 1.0
 
         Behavior on scale {
@@ -65,32 +79,42 @@ T.AbstractButton {
             circular: root.circular
             current: root.current
             badgeSymbol: root.badgeSymbol
-            hovered: root.hovered
+            hovered: root.highlighted
             calmHover: root.calmHover
             wavy: root.wavyOnHover && !root.calmHover && root.hovered
         }
 
-        StyledText {
-            z: -1
-            width: root.artworkSize
-            text: root.title
-            maximumLineCount: root.titleLines
-            wrapMode: Text.Wrap
-            elide: Text.ElideRight
-            horizontalAlignment: root.circular ? Text.AlignHCenter : Text.AlignLeft
-            font.pixelSize: Appearance.fontSize.small
-            font.weight: Font.DemiBold
-        }
+        Column {
+            width: root.artistRow ? Math.max(0, root.width - root.artworkSize - 32)
+                                  : (root.isArtist ? root.width : root.artworkSize)
+            spacing: root.isArtist ? 4 : 8
 
-        StyledText {
-            z: -1
-            width: root.artworkSize
-            visible: root.subtitle.length > 0
-            text: root.subtitle
-            elide: Text.ElideRight
-            horizontalAlignment: root.circular ? Text.AlignHCenter : Text.AlignLeft
-            font.pixelSize: Appearance.fontSize.smaller
-            color: Appearance.colors.onSurfaceVariant
+            StyledText {
+                width: parent.width
+                text: root.title
+                maximumLineCount: root.artistRow ? 1 : root.titleLines
+                wrapMode: Text.Wrap
+                elide: Text.ElideRight
+                horizontalAlignment: root.circular && !root.artistRow ? Text.AlignHCenter : Text.AlignLeft
+                font.pixelSize: root.isArtist ? Appearance.fontSize.normal : Appearance.fontSize.small
+                font.weight: Font.DemiBold
+                color: root.isArtist && root.highlighted
+                    ? (root.artistRow ? Appearance.colors.onSecondaryContainer : Appearance.colors.primary)
+                    : Appearance.colors.onSurface
+            }
+
+            StyledText {
+                width: parent.width
+                visible: root.subtitle.length > 0
+                text: root.artistRow ? root.subtitle.split(", ").join(" · ") : root.subtitle
+                maximumLineCount: root.isArtist && !root.artistRow ? 2 : 1
+                wrapMode: root.isArtist && !root.artistRow ? Text.WordWrap : Text.NoWrap
+                elide: Text.ElideRight
+                horizontalAlignment: root.circular && !root.artistRow ? Text.AlignHCenter : Text.AlignLeft
+                font.pixelSize: Appearance.fontSize.smaller
+                color: root.artistRow && root.highlighted ? Appearance.colors.onSecondaryContainer
+                                                        : Appearance.colors.onSurfaceVariant
+            }
         }
     }
 
@@ -156,8 +180,8 @@ T.AbstractButton {
 
     Loader {
         active: ModManager.reloadRevision >= 0 && ModManager.hasSlot("card.overlay")
-        x: 0
-        y: 0
+        x: artwork.x
+        y: artwork.y
         width: root.artworkSize
         height: root.artworkSize
         z: 2

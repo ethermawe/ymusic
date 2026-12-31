@@ -99,8 +99,9 @@ Item {
         property real wavelength: 34
         property real phase: root.visible ? -(UiState.spin * 4.36) % (2 * Math.PI) : 0
         property real thickness: root.expanded ? root.expandedThickness : root.restThickness
-        property real handleWidth: root.expanded ? 4 : 0
+        property real handleWidth: 4
         property real handleHeight: 18
+        property real handleReveal: root.expanded ? 1 : 0
         property real gap: 4
         property color activeColor: root.activeColor
         property color trackColor: root.trackColor
@@ -109,13 +110,16 @@ Item {
         opacity: Backend.hasTrack ? 1 : 0.45
 
         Behavior on amplitude {
+            enabled: !Appearance.performanceMode
             NumberAnimation { duration: Appearance.motion(400); easing.type: Easing.OutCubic }
         }
         Behavior on thickness {
-            ElementMoveFast {}
+            enabled: !Appearance.performanceMode
+            NumberAnimation { duration: Appearance.motion(180); easing.type: Easing.OutCubic }
         }
-        Behavior on handleWidth {
-            ElementMoveFast {}
+        Behavior on handleReveal {
+            enabled: !Appearance.performanceMode
+            NumberAnimation { duration: Appearance.motion(180); easing.type: Easing.OutCubic }
         }
     }
 

@@ -35,8 +35,13 @@ ItemDelegate {
     padding: 0
     hoverEnabled: true
 
-    scale: down ? 0.94 : (hovered ? 1.04 : 1.0)
-    Behavior on scale { Bounce {} }
+    Accessible.name: option.name
+    Accessible.checked: selected
+    scale: down ? 0.98 : 1
+    Behavior on scale {
+        enabled: !Appearance.reduceMotion && !Appearance.performanceMode
+        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+    }
 
     background: Item {}
 
@@ -51,69 +56,85 @@ ItemDelegate {
                 anchors.fill: parent
                 radius: 16
                 color: root.option.window
-                border.width: root.selected ? 3 : 1
-                border.color: root.selected ? Appearance.colors.primary
-                            : root.isAuto ? Qt.rgba(Appearance.colors.primary.r, Appearance.colors.primary.g, Appearance.colors.primary.b, 0.55)
-                            : Qt.rgba(1, 1, 1, 0.14)
+                border.width: root.selected || root.visualFocus ? 2 : 1
+                border.color: root.selected || root.visualFocus ? Appearance.colors.primary
+                    : Qt.alpha(Appearance.colors.onSurface, root.hovered ? 0.55 : 0.16)
+                Behavior on border.color { ElementMoveFastColor {} }
 
-                Behavior on border.width {
-                    NumberAnimation { duration: Appearance.duration(140) }
-                }
-
-                // Sidebar preview bars
-                Column {
-                    x: 9
-                    y: 12
-                    spacing: 5
-
-                    Repeater {
-                        model: 3
-                        delegate: Rectangle {
-                            width: 10
-                            height: 4
-                            radius: 2
-                            color: root.option.text
-                            opacity: 0.35
-                        }
-                    }
-                }
-
-                // Page preview
                 Rectangle {
-                    x: 26
-                    y: 8
-                    width: parent.width - 34
-                    height: parent.height - 16
-                    radius: 9
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    radius: 11
                     color: root.option.page
 
                     Rectangle {
+                        id: sleeve
                         x: 8
-                        y: 9
-                        width: parent.width * 0.62
-                        height: 5
-                        radius: 2.5
-                        color: root.option.text
-                        opacity: 0.85
+                        y: 8
+                        width: 34
+                        height: width
+                        radius: 8
+                        color: root.option.secondary
+
+                        MaterialShape {
+                            anchors.centerIn: parent
+                            width: 30
+                            height: width
+                            shape: "flower"
+                            color: root.option.tertiary
+                        }
+                        MaterialSymbol {
+                            anchors.centerIn: parent
+                            text: "play_arrow"
+                            iconSize: 16
+                            fill: 1
+                            color: root.option.window
+                        }
                     }
+
+                    Column {
+                        anchors.left: sleeve.right
+                        anchors.leftMargin: 8
+                        anchors.right: parent.right
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: sleeve.verticalCenter
+                        spacing: 5
+
+                        Rectangle {
+                            width: parent.width * 0.92
+                            height: 5
+                            radius: 3
+                            color: root.option.text
+                        }
+                        Rectangle {
+                            width: parent.width * 0.56
+                            height: 4
+                            radius: 2
+                            color: Qt.alpha(root.option.text, 0.5)
+                        }
+                    }
+
                     Rectangle {
                         x: 8
-                        y: 19
-                        width: parent.width * 0.4
-                        height: 5
-                        radius: 2.5
-                        color: root.option.text
-                        opacity: 0.45
-                    }
-                    Row {
-                        x: 8
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 8
-                        spacing: 4
-
-                        MaterialShape { width: 13; height: 13; shape: "flower"; color: root.option.primary }
-                        MaterialShape { width: 13; height: 13; shape: "clover4"; color: root.option.secondary }
-                        MaterialShape { width: 13; height: 13; shape: "cookie9"; color: root.option.tertiary }
+                        y: 50
+                        width: parent.width - 16
+                        height: 4
+                        radius: 2
+                        color: Qt.alpha(root.option.text, 0.18)
+                        Rectangle {
+                            width: parent.width * 0.62
+                            height: parent.height
+                            radius: 2
+                            color: root.option.primary
+                        }
+                        Rectangle {
+                            x: parent.width * 0.62 - 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 8
+                            height: 8
+                            radius: 4
+                            color: root.option.primary
+                        }
                     }
                 }
             }
@@ -132,7 +153,8 @@ ItemDelegate {
                 visible: scale > 0.01
 
                 Behavior on scale {
-                    SpringAnimation { spring: 5; damping: 0.28; epsilon: 0.005 }
+                    enabled: !Appearance.reduceMotion && !Appearance.performanceMode
+                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                 }
 
                 MaterialSymbol {

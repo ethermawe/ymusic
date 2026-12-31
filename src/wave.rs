@@ -73,14 +73,26 @@ pub fn wheel_presets(response: &Value) -> Vec<WheelPreset> {
                 .unwrap_or("")
                 .trim()
                 .to_string();
-            let style = item["style"].as_str().unwrap_or("DEFAULT").trim().to_string();
+            let style = item["style"]
+                .as_str()
+                .unwrap_or("DEFAULT")
+                .trim()
+                .to_string();
             let agent = &item["data"]["agent"];
-            let entity_type = agent["entity"]["type"].as_str().unwrap_or("").trim().to_string();
+            let entity_type = agent["entity"]["type"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_string();
             let cover_url = agent["cover"]["uri"]
                 .as_str()
                 .map(normalize_cover_url)
                 .unwrap_or_default();
-            let color = agent["cover"]["color"].as_str().unwrap_or("").trim().to_string();
+            let color = agent["cover"]["color"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_string();
             Some(WheelPreset {
                 id: id.to_string(),
                 name: name.to_string(),

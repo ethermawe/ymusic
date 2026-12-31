@@ -405,10 +405,17 @@ fn parse_server_error(frame: &str) -> Option<ServerErrorInfo> {
         .and_then(|v| v.as_object());
     let error_code = details
         .and_then(|d| d.get("ynison-error-code"))
-        .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_i64().map(|n| n.to_string())));
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_i64().map(|n| n.to_string()))
+        });
     let go_away_secs = details
         .and_then(|d| d.get("ynison-go-away-for-seconds"))
-        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        });
     let backoff_ms = details
         .and_then(|d| d.get("ynison-backoff-millis"))
         .and_then(|v| v.as_str())
@@ -556,7 +563,8 @@ pub fn neighbour_index(queue: &PlayerQueue, delta: i32) -> Option<usize> {
 fn pct_encode_subprotocol(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() + 32);
     for b in raw.as_bytes() {
-        let unreserved = matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~');
+        let unreserved =
+            matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~');
         if unreserved {
             out.push(*b as char);
         } else {
@@ -612,11 +620,17 @@ fn build_ws_request(
     let proto = build_subprotocol_header(device_id, device_name, ticket, session_id);
     let headers = req.headers_mut();
     headers.insert("Origin", HeaderValue::from_static(ORIGIN_HEADER));
-    headers.insert("Authorization", HeaderValue::from_str(&format!("OAuth {token}"))?);
+    headers.insert(
+        "Authorization",
+        HeaderValue::from_str(&format!("OAuth {token}"))?,
+    );
     headers.insert("Sec-WebSocket-Protocol", HeaderValue::from_str(&proto)?);
     headers.insert(
         "User-Agent",
-        HeaderValue::from_static("Mozilla/5.0 (X11; Linux x86_64) ymusic/0.3.0"),
+        HeaderValue::from_static(concat!(
+            "Mozilla/5.0 (X11; Linux x86_64) ymusic/",
+            env!("CARGO_PKG_VERSION")
+        )),
     );
     Ok(req)
 }
@@ -741,7 +755,7 @@ pub fn build_registration_request(
                     title: device_name.to_string(),
                     device_type: "WEB_DESKTOP".to_string(),
                     app_name: "ymusic".to_string(),
-                    app_version: "0.3.0".to_string(),
+                    app_version: env!("CARGO_PKG_VERSION").to_string(),
                 }),
                 volume,
                 capabilities: Some(DeviceCapabilities {
@@ -764,7 +778,10 @@ pub fn build_registration_request(
 
 enum WorkerMsg {
     SetToken(Option<String>),
-    SetConfig { enabled: bool, device_name: String },
+    SetConfig {
+        enabled: bool,
+        device_name: String,
+    },
     Reconnect,
     PushLocalState(LocalPlaybackSnapshot),
     PushLocalVolume(f32),
@@ -779,7 +796,10 @@ enum WorkerMsg {
     RemoteNext,
     RemotePrev,
     RemoteSeek(i64),
-    RemoteVolume { device_id: String, volume: f64 },
+    RemoteVolume {
+        device_id: String,
+        volume: f64,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -1259,7 +1279,9 @@ async fn run_worker(
         let delay = if let Some(secs) = forced_delay_secs.take() {
             Duration::from_secs(secs.clamp(5, 300))
         } else if !server_backoff_ms.is_empty() {
-            let idx = (attempt as usize).saturating_sub(1).min(server_backoff_ms.len() - 1);
+            let idx = (attempt as usize)
+                .saturating_sub(1)
+                .min(server_backoff_ms.len() - 1);
             Duration::from_millis(server_backoff_ms[idx].clamp(1000, 120_000))
         } else {
             let secs = match attempt {
@@ -1361,19 +1383,20 @@ async fn run_single_connection(
     rx: &mut mpsc::UnboundedReceiver<WorkerMsg>,
 ) -> ConnectionExit {
     // Фаза 1: Redirector
-    let redirect_req = match build_ws_request(REDIRECT_URL, token, device_id, device_name, None, None) {
-        Ok(r) => r,
-        Err(e) => {
-            return ConnectionExit::Failed {
-                message: format!("Ошибка запроса: {e}"),
-                unauthorized: false,
-                displaced: false,
-                go_away_secs: None,
-                backoff_ms: Vec::new(),
-                had_frames: false,
-            };
-        }
-    };
+    let redirect_req =
+        match build_ws_request(REDIRECT_URL, token, device_id, device_name, None, None) {
+            Ok(r) => r,
+            Err(e) => {
+                return ConnectionExit::Failed {
+                    message: format!("Ошибка запроса: {e}"),
+                    unauthorized: false,
+                    displaced: false,
+                    go_away_secs: None,
+                    backoff_ms: Vec::new(),
+                    had_frames: false,
+                };
+            }
+        };
 
     let (mut redirect_ws, _) = match connect_async(redirect_req).await {
         Ok(ok) => ok,
@@ -1726,8 +1749,8 @@ fn prepare_local_state_request(
         .and_then(|i| snap.tracks.get(i))
         .map(|t| t.id.clone())
         .unwrap_or_default();
-    let is_self_active = !st.device_id.is_empty()
-        && st.active_device_id.as_deref() == Some(st.device_id.as_str());
+    let is_self_active =
+        !st.device_id.is_empty() && st.active_device_id.as_deref() == Some(st.device_id.as_str());
 
     if !is_self_active && !snap.intercept {
         st.last_local_snapshot = Some(snap);
@@ -1756,7 +1779,7 @@ fn prepare_local_state_request(
                         title: device_name,
                         device_type: "WEB_DESKTOP".to_string(),
                         app_name: "ymusic".to_string(),
-                        app_version: "0.3.0".to_string(),
+                        app_version: env!("CARGO_PKG_VERSION").to_string(),
                     }),
                     volume: f64::from(snap.volume.clamp(0.0, 1.0)),
                     capabilities: Some(DeviceCapabilities {
@@ -1822,9 +1845,7 @@ fn prepare_heartbeat_request(
     playback_speed: f64,
 ) -> Option<PutYnisonStateRequest> {
     let mut st = shared.lock();
-    if st.device_id.is_empty()
-        || st.active_device_id.as_deref() != Some(st.device_id.as_str())
-    {
+    if st.device_id.is_empty() || st.active_device_id.as_deref() != Some(st.device_id.as_str()) {
         return None;
     }
     let cur_track_id = st
@@ -1873,7 +1894,10 @@ fn prepare_select_device_request(
         .and_then(|p| p.player_queue.as_ref())
         .is_some_and(|q| !q.playable_list.is_empty());
 
-    if is_self_target && !has_remote_queue && let Some(snap) = &st.last_local_snapshot {
+    if is_self_target
+        && !has_remote_queue
+        && let Some(snap) = &st.last_local_snapshot
+    {
         let player_state = build_player_state_from_snapshot(&st.device_id, snap);
         return Some(PutYnisonStateRequest {
             update_full_state: Some(UpdateFullState {
@@ -1885,7 +1909,7 @@ fn prepare_select_device_request(
                         title: st.device_name.clone(),
                         device_type: "WEB_DESKTOP".to_string(),
                         app_name: "ymusic".to_string(),
-                        app_version: "0.3.0".to_string(),
+                        app_version: env!("CARGO_PKG_VERSION").to_string(),
                     }),
                     volume: st.last_local_volume,
                     capabilities: Some(DeviceCapabilities {
@@ -1917,7 +1941,9 @@ fn prepare_select_device_request(
     })
 }
 
-fn prepare_remote_toggle_request(shared: &Arc<Mutex<SharedYnisonState>>) -> Option<PutYnisonStateRequest> {
+fn prepare_remote_toggle_request(
+    shared: &Arc<Mutex<SharedYnisonState>>,
+) -> Option<PutYnisonStateRequest> {
     let st = shared.lock();
     let status = st.latest_player_state.as_ref()?.status.as_ref()?.clone();
     Some(PutYnisonStateRequest {
@@ -1950,7 +1976,13 @@ fn prepare_remote_step_request(
     let next_idx = neighbour_index(queue, delta)? as i32;
     let status = ps.status.as_ref();
     let paused = status.is_none_or(|s| s.paused);
-    let speed = status.map_or(1.0, |s| if s.playback_speed <= 0.0 { 1.0 } else { s.playback_speed });
+    let speed = status.map_or(1.0, |s| {
+        if s.playback_speed <= 0.0 {
+            1.0
+        } else {
+            s.playback_speed
+        }
+    });
     let mut new_queue = queue.clone();
     new_queue.current_playable_index = next_idx;
     new_queue.version = Some(new_version(&st.device_id));
@@ -2002,8 +2034,8 @@ fn classify_and_apply_response(
 ) -> Vec<YnisonAction> {
     let mut actions = Vec::new();
     let self_id = st.device_id.clone();
-    let was_self_active = !self_id.is_empty()
-        && st.active_device_id.as_deref() == Some(self_id.as_str());
+    let was_self_active =
+        !self_id.is_empty() && st.active_device_id.as_deref() == Some(self_id.as_str());
 
     if !resp.devices.is_empty() {
         st.devices = resp.devices;
@@ -2027,8 +2059,8 @@ fn classify_and_apply_response(
         st.active_device_id = (!active_id.is_empty()).then_some(active_id);
     }
 
-    let is_self_active = !self_id.is_empty()
-        && st.active_device_id.as_deref() == Some(self_id.as_str());
+    let is_self_active =
+        !self_id.is_empty() && st.active_device_id.as_deref() == Some(self_id.as_str());
 
     if was_self_active && !is_self_active && !is_disconnect_sentinel {
         actions.push(YnisonAction::BecameInactive);
@@ -2069,13 +2101,16 @@ fn classify_and_apply_response(
 
             let status_version = status.and_then(|s| s.version.as_ref());
             let authored_by_self = status_version.is_some_and(|v| v.device_id == self_id);
-            let empty_version = status_version
-                .is_none_or(|v| v.device_id.is_empty() && v.version == 0);
+            let empty_version =
+                status_version.is_none_or(|v| v.device_id.is_empty() && v.version == 0);
             let progress_ms = status.map_or(0, |s| s.progress_ms);
             let paused = status.is_none_or(|s| s.paused);
 
             let is_echo = authored_by_self
-                || (empty_version && st.watermarks.matches_echo(&cur_track_id, progress_ms, paused));
+                || (empty_version
+                    && st
+                        .watermarks
+                        .matches_echo(&cur_track_id, progress_ms, paused));
 
             if !is_echo {
                 let repeat_mode = queue
@@ -2181,7 +2216,10 @@ mod tests {
         let r: RedirectResponse = serde_json::from_str(redirect_json).unwrap();
         assert_eq!(r.host, "ynison-1.music.yandex.ru");
         assert_eq!(r.session_id, 9876543210123);
-        assert_eq!(r.keep_alive_params.unwrap().keep_alive_time_seconds, Some(30));
+        assert_eq!(
+            r.keep_alive_params.unwrap().keep_alive_time_seconds,
+            Some(30)
+        );
 
         let state_json = r#"{
             "active_device_id_optional": "phone-1",
@@ -2345,7 +2383,10 @@ mod tests {
     fn registration_request_serializes_cleanly() {
         let req = build_registration_request("abc123", "ymusic-pc", 0.65);
         let val = serde_json::to_value(&req).unwrap();
-        assert_eq!(val["activity_interception_type"], "DO_NOT_INTERCEPT_BY_DEFAULT");
+        assert_eq!(
+            val["activity_interception_type"],
+            "DO_NOT_INTERCEPT_BY_DEFAULT"
+        );
         assert_eq!(val["update_full_state"]["is_currently_active"], false);
         assert_eq!(
             val["update_full_state"]["device"]["capabilities"]["can_be_player"],
