@@ -864,6 +864,18 @@ mod download_tests {
         assert!(!offline_tracks().unwrap().0.iter().any(|t| t.id == id));
     }
 
+    // EOF is signalled before the background writer syncs and renames the file.
+    fn wait_for_cached_track(track_id: &str) {
+        let start = std::time::Instant::now();
+        while !is_track_cached(track_id) {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "cache file was not published for {track_id}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn run_response(body: Vec<u8>, declared: usize) -> (Result<()>, PathBuf) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/audio", listener.local_addr().unwrap());
@@ -1147,9 +1159,7 @@ mod download_tests {
         reader.read_to_end(&mut collected).unwrap();
         srv.join().unwrap();
         assert_eq!(collected, full_audio);
-        // Даём фоновому таску мгновение завершить rename в кэш
-        std::thread::sleep(Duration::from_millis(30));
-        assert!(is_track_cached(&ok_id));
+        wait_for_cached_track(&ok_id);
         invalidate_cached_track(&ok_id);
 
         // 2. Неисправимый обрыв после предбуфера НЕ должен сохранять обрезанный трек в кэш!
@@ -1247,8 +1257,7 @@ mod download_tests {
         reader.read_to_end(&mut collected).unwrap();
         srv.join().unwrap();
         assert_eq!(collected, full_audio);
-        std::thread::sleep(Duration::from_millis(30));
-        assert!(is_track_cached(&track_id));
+        wait_for_cached_track(&track_id);
         invalidate_cached_track(&track_id);
     }
 
@@ -1292,8 +1301,7 @@ mod download_tests {
         reader.read_to_end(&mut collected).unwrap();
         srv.join().unwrap();
         assert_eq!(collected, full_audio);
-        std::thread::sleep(Duration::from_millis(30));
-        assert!(is_track_cached(&track_id));
+        wait_for_cached_track(&track_id);
         invalidate_cached_track(&track_id);
     }
 

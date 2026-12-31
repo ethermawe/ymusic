@@ -21,7 +21,8 @@ T.Popup {
 
     // Координаты отсчитываются от кнопки, чтобы повторный клик обрабатывала она сама.
     x: parent ? parent.width - width : 0
-    y: parent && barItem ? barItem.mapToItem(parent, 0, 0).y - height - 10 : 0
+    // Кнопка по центру панели. Нижний край меню остаётся на 10 px выше неё.
+    y: parent && barItem ? -height - 10 - (barItem.height - parent.height) / 2 : 0
     margins: 12
     width: 340
     implicitHeight: Math.min(460, contentCol.implicitHeight + topPadding + bottomPadding)
@@ -31,14 +32,6 @@ T.Popup {
 
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Appearance.duration(150); easing.type: Easing.OutCubic }
-        NumberAnimation {
-            property: "scale"
-            from: Appearance.performanceMode || Appearance.reduceMotion ? 1 : 0.94
-            to: 1
-            duration: Appearance.motion(220)
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Appearance.curves.expressiveFastSpatial
-        }
     }
     exit: Transition {
         NumberAnimation { property: "opacity"; to: 0; duration: Appearance.duration(110); easing.type: Easing.InCubic }
@@ -123,7 +116,7 @@ T.Popup {
             color: root.scheme.surfaceContainerHighest
 
             Behavior on implicitHeight {
-                enabled: !Appearance.performanceMode
+                enabled: root.opened && !Appearance.performanceMode && !Appearance.reduceMotion
                 ElementMoveFast {}
             }
             Behavior on opacity {
@@ -248,7 +241,7 @@ T.Popup {
                     Behavior on color { ElementMoveFastColor {} }
                     Behavior on border.color { ElementMoveFastColor {} }
                     Behavior on implicitHeight {
-                        enabled: !Appearance.performanceMode
+                        enabled: root.opened && !Appearance.performanceMode && !Appearance.reduceMotion
                         ElementMoveFast {}
                     }
 
@@ -300,11 +293,29 @@ T.Popup {
                                 }
                             }
 
-                            MaterialSymbol {
-                                Reveal.shown: devCard.isActive
-                                text: "equalizer"
-                                iconSize: 18
-                                color: root.scheme.primary
+                            Item {
+                                Layout.preferredWidth: 30
+                                Layout.preferredHeight: 30
+                                visible: devCard.isActive
+
+                                readonly property bool playing: devCard.isSelf ? Backend.playing
+                                    : Boolean(Backend.ynisonRemoteTrack.has_track) && !Backend.ynisonRemoteTrack.paused
+                                readonly property bool showMeter: devCard.isSelf && playing
+                                    && AppSettings.visualizersEnabled && !Appearance.reduceMotion && !Appearance.performanceMode
+
+                                CompactMeter {
+                                    anchors.fill: parent
+                                    visible: parent.showMeter
+                                    active: root.visible && visible
+                                }
+
+                                MaterialSymbol {
+                                    anchors.centerIn: parent
+                                    visible: !parent.showMeter
+                                    text: parent.playing ? "play_arrow" : "pause"
+                                    iconSize: 20
+                                    color: root.scheme.primary
+                                }
                             }
                         }
 
@@ -319,7 +330,7 @@ T.Popup {
                             spacing: 8
 
                             Behavior on Layout.preferredHeight {
-                                enabled: !Appearance.performanceMode
+                                enabled: root.opened && !Appearance.performanceMode && !Appearance.reduceMotion
                                 ElementMoveFast {}
                             }
                             Behavior on opacity {

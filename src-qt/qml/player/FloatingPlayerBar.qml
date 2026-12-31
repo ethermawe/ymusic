@@ -599,6 +599,7 @@ Item {
 
             IconButton {
                 id: ynisonButton
+                bounce: false
                 visible: !root.tiny && Backend.ynisonEnabled
                 anchors.verticalCenter: parent.verticalCenter
                 scheme: root.scheme
