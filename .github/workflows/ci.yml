@@ -30,6 +30,7 @@ jobs:
             pkg-config \
             libasound2-dev \
             libgl1-mesa-dev \
+            squashfs-tools libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xkb1 libxcb-shape0 libxcb-xinerama0 libxkbcommon-x11-0 libwayland-egl1 libopengl0 libwayland-cursor0 libegl1 \
             libxkbcommon-dev
 
       - name: Setup Rust toolchain
@@ -77,6 +78,23 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: ctest --test-dir build-qt --output-on-failure
+
+      - name: Build AppImage and Debian package
+        run: OUT_DIR=out QTPATHS="$QT_ROOT_DIR/bin/qtpaths" packaging/linux/bundle.sh
+
+      - name: Verify packages on Ubuntu without system Qt
+        run: |
+          docker run --rm -v "$PWD/out:/packages:ro" \
+            -v "$PWD/packaging/linux/smoke.sh:/smoke.sh:ro" \
+            -v "$PWD/packaging/linux/check-ubuntu.sh:/check.sh:ro" \
+            ubuntu:24.04 bash /check.sh
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: ymusic-linux-x86_64
+          path: out/
+          if-no-files-found: error
 
   build-windows:
     runs-on: windows-2022

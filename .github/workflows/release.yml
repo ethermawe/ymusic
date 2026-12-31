@@ -48,6 +48,7 @@ jobs:
             pkg-config \
             libasound2-dev \
             libgl1-mesa-dev \
+            squashfs-tools libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xkb1 libxcb-shape0 libxcb-xinerama0 libxkbcommon-x11-0 libwayland-egl1 libopengl0 libwayland-cursor0 libegl1 \
             libxkbcommon-dev \
             zstd
 
@@ -91,6 +92,16 @@ jobs:
           mkdir -p out
           tar -C dist -czf "out/ymusic-${TAG}-linux-x86_64.tar.gz" usr
           tar -C dist --zstd -cf "out/ymusic-${TAG}-linux-x86_64.tar.zst" usr
+
+      - name: Build AppImage and Debian package
+        run: OUT_DIR=out QTPATHS="$QT_ROOT_DIR/bin/qtpaths" packaging/linux/bundle.sh
+
+      - name: Verify packages on Ubuntu without system Qt
+        run: |
+          docker run --rm -v "$PWD/out:/packages:ro" \
+            -v "$PWD/packaging/linux/smoke.sh:/smoke.sh:ro" \
+            -v "$PWD/packaging/linux/check-ubuntu.sh:/check.sh:ro" \
+            ubuntu:24.04 bash /check.sh
 
       - name: Upload Linux release artifacts
         uses: actions/upload-artifact@v4
