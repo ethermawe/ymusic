@@ -38,6 +38,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.meta.outputs.tag }}
 
       - name: Install system dependencies
         run: |
@@ -116,6 +118,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.meta.outputs.tag }}
 
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -129,11 +133,11 @@ jobs:
           PKGVER="${TAG#v}"
           PKGVER="${PKGVER//-/_}"
           docker run --rm -e PKGVER="$PKGVER" -e LASTFM_API_KEY -e LASTFM_API_SECRET -v "$PWD:/work" -w /work archlinux:latest bash -euo pipefail -c '
-            pacman -Syu --noconfirm --needed base-devel git rust cmake ninja pkgconf alsa-lib qt6-base qt6-declarative qt6-svg qt6-shadertools hicolor-icon-theme
+            pacman -Syu --noconfirm --needed base-devel gcc-libs git rust cmake ninja pkgconf alsa-lib qt6-base qt6-declarative qt6-svg qt6-shadertools hicolor-icon-theme
             useradd -m builder
             sed -i "s/^pkgver=.*/pkgver=$PKGVER/" PKGBUILD
             chown -R builder:builder /work
-            su -w LASTFM_API_KEY,LASTFM_API_SECRET - builder -c "cd /work && makepkg -sf --noconfirm"
+            su -w LASTFM_API_KEY,LASTFM_API_SECRET - builder -c "cd /work && makepkg -f --noconfirm"
             mkdir -p /work/out-arch
             cp /work/*.pkg.tar.zst /work/out-arch/
           '
@@ -151,6 +155,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.meta.outputs.tag }}
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
