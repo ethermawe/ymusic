@@ -352,16 +352,28 @@ jobs:
           git config --global user.email "$GIT_EMAIL"
           git clone ssh://aur@aur.archlinux.org/ymusic-bin.git ~/ymusic-bin
           cd ~/ymusic-bin
+          OLD_VER="$(awk -F= '/^pkgver=/{print $2; exit}' PKGBUILD)"
+          OLD_REL="$(awk -F= '/^pkgrel=/{print $2; exit}' PKGBUILD)"
+          OLD_SHA="$(sed -nE "s/^sha256sums=\('([^']*)'\)/\1/p" PKGBUILD | awk 'NR==1{print; exit}')"
+          if [ "$OLD_VER" = "$PKGVER" ]; then
+            if [ "$OLD_SHA" = "$SHA256" ]; then
+              echo "AUR package ymusic-bin is already up to date (${PKGVER}-${OLD_REL})."
+              exit 0
+            fi
+            NEW_REL="$((OLD_REL + 1))"
+          else
+            NEW_REL="1"
+          fi
           sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" PKGBUILD
-          sed -i "s/^pkgrel=.*/pkgrel=1/" PKGBUILD
+          sed -i "s/^pkgrel=.*/pkgrel=${NEW_REL}/" PKGBUILD
           sed -i "s/^sha256sums=.*/sha256sums=('${SHA256}')/" PKGBUILD
           makepkg --printsrcinfo > .SRCINFO
           if git diff --quiet PKGBUILD .SRCINFO; then
-            echo "AUR package ymusic-bin is already up to date (${PKGVER})."
+            echo "AUR package ymusic-bin is already up to date (${PKGVER}-${NEW_REL})."
             exit 0
           fi
           git add PKGBUILD .SRCINFO
-          git commit -m "Update to v${PKGVER}"
+          git commit -m "Update to v${PKGVER}-${NEW_REL}"
           git push origin master
           EOF
 
@@ -373,7 +385,7 @@ jobs:
             -e GIT_EMAIL="$GIT_EMAIL" \
             -v "$PWD/aur-publish.sh:/aur-publish.sh:ro" \
             archlinux:latest bash -euo pipefail -c '
-              pacman -Sy --noconfirm --needed git openssh
+              pacman -Syu --noconfirm --needed git openssh
               useradd -m builder
               install -d -m 700 -o builder -g builder /home/builder/.ssh
               printf "%s\n" "$AUR_SSH_PRIVATE_KEY" > /home/builder/.ssh/id_aur
