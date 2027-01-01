@@ -57,6 +57,24 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationVersion(QStringLiteral("0.3.1"));
 
+    // Qt's built-in QML probes stay blocked without polluting the mod error log.
+    {
+        int errors = 0;
+        ModSandboxUrlInterceptor sandbox(QStringLiteral("test-mod"), tmpDir.filePath("mod"),
+            {tmpDir.path()}, [&](const QString &, const QString &) { ++errors; });
+        const QUrl denied(QStringLiteral("qrc:/ymusic-sandbox-blocked/denied"));
+        const QUrl local = QUrl::fromLocalFile(tmpDir.filePath("QML/qmldir"));
+        for (const QUrl &probe : {local, QUrl(QStringLiteral("qrc:/qt/qml/QML/qmldir")),
+                                  QUrl(QStringLiteral("qrc:/qt-project.org/imports/QML/qmldir"))}) {
+            CHECK(sandbox.intercept(probe, QQmlAbstractUrlInterceptor::QmldirFile) == denied);
+        }
+        CHECK(errors == 0);
+        CHECK(sandbox.intercept(local, QQmlAbstractUrlInterceptor::QmlFile) == denied);
+        const QUrl outside = QUrl::fromLocalFile(tmpDir.filePath("other/QML/qmldir"));
+        CHECK(sandbox.intercept(outside, QQmlAbstractUrlInterceptor::QmldirFile) == denied);
+        CHECK(errors == 2);
+    }
+
     // 1. Validate mod id rules
     CHECK(isValidModId(QStringLiteral("hello-ymusic")));
     CHECK(isValidModId(QStringLiteral("mod_123")));

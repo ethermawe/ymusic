@@ -105,6 +105,11 @@ T.AbstractButton {
             width: 24
             height: 24
 
+            Behavior on x {
+                enabled: !Appearance.performanceMode
+                ElementMove {}
+            }
+
             MaterialSymbol {
                 anchors.centerIn: parent
                 Reveal.shown: !root.selected && !root.showArtwork
@@ -138,7 +143,8 @@ T.AbstractButton {
         }
 
         StyledText {
-            visible: !root.compact
+            opacity: root.compact ? 0 : 1
+            visible: opacity > 0.01
             anchors.left: iconSlot.right
             anchors.leftMargin: 12
             anchors.right: trailingSlot.visible ? trailingSlot.left : parent.right
@@ -149,15 +155,24 @@ T.AbstractButton {
             font.pixelSize: Appearance.fontSize.small
             font.weight: root.selected ? Font.DemiBold : Font.Medium
             color: root.selected ? Appearance.colors.onSecondaryContainer : Appearance.colors.onSurface
+
+            Behavior on opacity {
+                NumberAnimation { duration: Appearance.duration(140); easing.type: Easing.OutCubic }
+            }
         }
 
         Row {
             id: trailingSlot
-            visible: !root.compact && children.length > 0
+            opacity: (!root.compact && children.length > 0) ? 1 : 0
+            visible: opacity > 0.01
             anchors.right: parent.right
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
+
+            Behavior on opacity {
+                NumberAnimation { duration: Appearance.duration(140); easing.type: Easing.OutCubic }
+            }
         }
     }
 

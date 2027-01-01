@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtQuick.Templates as T
+import QtQuick.Window
 import ymusic.ui
 
 FocusScope {
@@ -33,15 +34,21 @@ FocusScope {
     }
 
     readonly property var groups: Backend.waveSettings.groups || []
+    readonly property var wheelPresets: Backend.waveSettings.wheel || []
     readonly property bool inWave: Backend.tracks.currentIndex >= 0
     readonly property bool wavePlaying: inWave && Backend.playing
     readonly property bool compact: width < 820
+    readonly property bool threeColumn: width >= 1120
+    property int narrowRightTab: 0
+    readonly property string activeWheelId: UiState.activeWaveWheelId
+    readonly property Segment segWheel: Segment { text: "Колесо"; symbol: "explore" }
+    readonly property Segment segQueue: Segment { text: "Поток"; symbol: "queue_music" }
     readonly property real topInset: Appearance.sizes.topBarHeight + 8
     readonly property real bottomInset: Appearance.sizes.playerBarClearance + 8
     readonly property real usableHeight: Math.max(320, height - topInset - bottomInset)
     readonly property real stageOrbDiameter: compact
-        ? Math.min(350, Math.max(240, usableHeight * 0.56))
-        : Math.min(540, Math.max(360, Math.min(usableHeight - 108, rightStage.width * 0.80)))
+        ? Math.min(340, Math.max(220, Math.min(usableHeight - 96, centerStage.width * 0.84)))
+        : Math.min(480, Math.max(300, Math.min(usableHeight - 104, centerStage.width * 0.84)))
     readonly property bool showsRing: AppSettings.visualizersEnabled && AppSettings.waveVisualizer && !Appearance.performanceMode
     readonly property bool auroraActive: AppSettings.waveAurora && !Appearance.performanceMode
     readonly property bool showsOrbCover: AppSettings.waveOrbArtwork && root.inWave && Backend.hasCover
@@ -96,16 +103,88 @@ FocusScope {
         return out;
     }
 
-    readonly property var quickPresetItems: {
-        const grps = root.groups || [];
-        if (grps.length === 0) return [];
-        const first = grps[0];
-        const choices = first.choices || [];
+    readonly property var wheelDisplayItems: {
+        const wheel = root.wheelPresets || [];
         const out = [];
-        for (let i = 0; i < Math.min(3, choices.length); ++i) {
-            out.push({ key: first.key, name: choices[i].name, seed: choices[i].seed });
+        if (wheel.length > 0) {
+            for (let i = 0; i < wheel.length && out.length < 30; ++i) {
+                const item = wheel[i];
+                if (!item || !item.id || !item.name) continue;
+                const et = String(item.entity_type || "");
+                let sub = String(item.description || "");
+                if (et === "artist") sub = "Артист";
+                else if (et === "album") sub = "Альбом";
+                else if (et === "playlist") sub = "Плейлист";
+                out.push({
+                    isWheel: true,
+                    id: String(item.id),
+                    name: String(item.name),
+                    subtitle: sub,
+                    style: String(item.style || ""),
+                    entityType: et,
+                    coverUrl: String(item.cover_url || ""),
+                    accentColor: String(item.color || ""),
+                    key: "",
+                    seed: ""
+                });
+            }
+            if (out.length > 0) return out;
+        }
+        const grps = root.groups || [];
+        for (let gIdx = 0; gIdx < grps.length && out.length < 24; ++gIdx) {
+            const g = grps[gIdx];
+            const choices = g.choices || [];
+            for (let cIdx = 0; cIdx < choices.length && out.length < 24; ++cIdx) {
+                const c = choices[cIdx];
+                if (!c || !c.name || !c.seed) continue;
+                out.push({
+                    isWheel: false,
+                    id: "",
+                    name: String(c.name),
+                    subtitle: String(g.name || ""),
+                    style: "",
+                    entityType: "",
+                    coverUrl: "",
+                    accentColor: "",
+                    key: String(g.key || ""),
+                    seed: String(c.seed)
+                });
+            }
         }
         return out;
+    }
+
+    function wheelShapeFor(index: int): string {
+        const shapes = ["cookie9", "sunny", "clover4", "softBurst", "flower", "gem", "puffy"];
+        return shapes[index % shapes.length];
+    }
+
+    function wheelSymbolFor(item): string {
+        if (!item) return "explore";
+        if (item.entityType === "artist") return "artists";
+        const lower = String(item.name || "").toLowerCase();
+        if (lower.indexOf("встряхн") >= 0) return "shuffle";
+        if (lower.indexOf("привычн") >= 0 || lower.indexOf("назад") >= 0) return "history";
+        const syms = ["auto_awesome", "bolt", "music_note", "explore"];
+        let hash = 0;
+        for (let i = 0; i < lower.length; ++i) hash += lower.charCodeAt(i);
+        return syms[hash % syms.length];
+    }
+
+    function wheelTintColor(rawColor: string, fallback: color): color {
+        const trimmed = String(rawColor || "").trim();
+        if (!/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(trimmed)) {
+            return fallback;
+        }
+        const base = Appearance.colors.surfaceContainerHighest;
+        const accent = Qt.color(trimmed);
+        const k = Appearance.colors.dark ? 0.28 : 0.20;
+        return Qt.rgba(
+            base.r * (1 - k) + accent.r * k,
+            base.g * (1 - k) + accent.g * k,
+            base.b * (1 - k) + accent.b * k,
+            1.0
+        );
     }
 
     Keys.onEscapePressed: (event) => {
@@ -123,10 +202,21 @@ FocusScope {
     }
 
     function selectAndApply(key: string, seed: string) {
+        UiState.activeWaveWheelId = "";
         select(key, seed);
         applying = true;
         errorMessage = "";
         Backend.feature({action: "wave_apply", selected: selected});
+    }
+
+    function applyWheelPreset(presetId: string) {
+        if (!presetId || presetId.length === 0) return;
+        UiState.activeWaveWheelId = (presetId === "user:onyourwave" || presetId.indexOf("diversity:reshuffle") === 0)
+            ? ""
+            : presetId;
+        applying = true;
+        errorMessage = "";
+        Backend.feature({action: "wave_wheel_apply", id: presetId});
     }
 
     function reload() {
@@ -155,7 +245,9 @@ FocusScope {
     Connections {
         target: Backend
         function onAuthChanged() {
-            if (Backend.loggedIn && root.groups.length === 0 && !root.fetching) {
+            if (!Backend.loggedIn) {
+                UiState.activeWaveWheelId = "";
+            } else if (root.groups.length === 0 && !root.fetching) {
                 root.reload();
             }
         }
@@ -262,8 +354,8 @@ FocusScope {
 
         property size itemSize: Qt.size(width, height)
         property point orbCenter: Qt.point(
-            splitContainer.x + rightStage.x + orbColumn.x + coreStage.x + coreStage.width * 0.5,
-            splitContainer.y + rightStage.y + orbColumn.y + coreStage.y + coreStage.height * 0.5
+            splitContainer.x + centerStage.x + orbColumn.x + coreStage.x + coreStage.width * 0.5,
+            splitContainer.y + centerStage.y + orbColumn.y + coreStage.y + coreStage.height * 0.5
         )
         property real radius: 0
         property real time: Appearance.reduceMotion ? 0 : (clock.time + root.auroraIdleTime)
@@ -342,31 +434,287 @@ FocusScope {
         }
     }
 
-    // Deterministic Split-Screen Stage (no whole-page scrolling, no RowLayout width stretching)
+    component WaveQueueItem: T.AbstractButton {
+        id: qItem
+
+        required property int index
+        required property var model
+
+        readonly property string trackId: model ? String(model.id || "") : ""
+        readonly property string title: model ? String(model.title || "") : ""
+        readonly property string artists: model ? String(model.artists || "") : ""
+        readonly property string duration: model ? String(model.duration || "") : ""
+        readonly property url coverUrl: (model && model.hasCover && model.coverUrl) ? model.coverUrl : ""
+        readonly property bool isCurrent: Boolean(model?.isCurrent)
+        readonly property bool liked: Boolean(model?.liked)
+        readonly property bool available: model?.available === undefined ? true : Boolean(model.available)
+
+        readonly property int itemRadius: Math.max(8, Math.round(14 * AppSettings.roundingScale))
+        readonly property int artRadius: Math.max(6, Math.round(9 * AppSettings.roundingScale))
+
+        implicitHeight: 54
+        hoverEnabled: true
+        focusPolicy: Qt.TabFocus
+        opacity: available ? 1.0 : 0.45
+
+        onClicked: {
+            if (qItem.isCurrent) Backend.toggle();
+            else Backend.play(qItem.index);
+        }
+
+        background: Rectangle {
+            radius: qItem.itemRadius
+            color: qItem.isCurrent
+                ? Appearance.colors.secondaryContainer
+                : (qItem.hovered ? Appearance.colors.layer1Hover : "transparent")
+            border.width: qItem.visualFocus ? 2 : 0
+            border.color: Appearance.colors.primary
+
+            Behavior on color { ElementMoveFastColor {} }
+        }
+
+        leftPadding: 8
+        rightPadding: 10
+        verticalPadding: 6
+        contentItem: RowLayout {
+            spacing: 10
+            scale: qItem.down ? 0.985 : 1.0
+
+            Behavior on scale {
+                enabled: !Appearance.performanceMode
+                NumberAnimation { duration: Appearance.duration(120); easing.type: Easing.OutCubic }
+            }
+
+            Item {
+                Layout.preferredWidth: 42
+                Layout.preferredHeight: 42
+
+                ArtworkImage {
+                    anchors.fill: parent
+                    radius: qItem.artRadius
+                    source: qItem.coverUrl
+                    placeholderSymbol: "music_note"
+                    fallbackKey: qItem.title
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: qItem.artRadius
+                    color: Qt.rgba(0, 0, 0, 0.42)
+                    opacity: (qItem.hovered || (qItem.isCurrent && Backend.playing)) ? 1.0 : 0.0
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: Appearance.duration(140); easing.type: Easing.OutCubic }
+                    }
+
+                    CompactMeter {
+                        anchors.centerIn: parent
+                        active: visible && root.visible
+                        width: 30
+                        height: 34
+                        visible: qItem.isCurrent && Backend.playing && !qItem.hovered && !Appearance.reduceMotion
+                            && AppSettings.visualizersEnabled && AppSettings.playerBarVisualizer
+                    }
+
+                    MaterialSymbol {
+                        anchors.centerIn: parent
+                        text: (qItem.isCurrent && Backend.playing) ? "pause" : "play_arrow"
+                        iconSize: 20
+                        fill: 1
+                        color: "white"
+                        visible: qItem.hovered || !Backend.playing || Appearance.reduceMotion
+                            || !AppSettings.visualizersEnabled || !AppSettings.playerBarVisualizer
+                    }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
+                spacing: 1
+
+                StyledText {
+                    Layout.fillWidth: true
+                    text: qItem.title
+                    elide: Text.ElideRight
+                    font.pixelSize: 14
+                    font.weight: qItem.isCurrent ? Font.DemiBold : Font.Medium
+                    color: qItem.isCurrent ? Appearance.colors.onSecondaryContainer : Appearance.colors.onSurface
+                }
+
+                StyledText {
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: qItem.artists
+                    elide: Text.ElideRight
+                    font.pixelSize: 12
+                    color: qItem.isCurrent
+                        ? Qt.alpha(Appearance.colors.onSecondaryContainer, 0.78)
+                        : Appearance.colors.onSurfaceVariant
+                }
+            }
+
+            Item {
+                Layout.preferredWidth: 38
+                Layout.preferredHeight: 28
+
+                IconButton {
+                    anchors.centerIn: parent
+                    opacity: (qItem.hovered || qItem.liked) ? 1.0 : 0.0
+                    visible: opacity > 0.01
+                    enabled: qItem.hovered || qItem.liked
+                    variant: IconButton.Standard
+                    size: 28
+                    iconSize: 16
+                    symbol: qItem.liked ? "favorite" : "favorite_border"
+                    toggled: qItem.liked
+                    iconColor: qItem.liked
+                        ? Appearance.colors.primary
+                        : (qItem.isCurrent ? Appearance.colors.onSecondaryContainer : Appearance.colors.onSurfaceVariant)
+                    tooltip: qItem.liked ? qsTr("Убрать из Мне нравится") : qsTr("Мне нравится")
+                    onClicked: Backend.toggleLike(qItem.index)
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: Appearance.duration(140); easing.type: Easing.OutCubic }
+                    }
+                }
+
+                StyledText {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    opacity: (qItem.hovered || qItem.liked) ? 0.0 : 1.0
+                    visible: opacity > 0.01 && text.length > 0
+                    text: qItem.duration
+                    tabularNumbers: true
+                    font.pixelSize: 12
+                    color: qItem.isCurrent
+                        ? Qt.alpha(Appearance.colors.onSecondaryContainer, 0.72)
+                        : Appearance.colors.onSurfaceVariant
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: Appearance.duration(140); easing.type: Easing.OutCubic }
+                    }
+                }
+            }
+        }
+
+        HoverHandler {
+            cursorShape: Qt.PointingHandCursor
+        }
+
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: (eventPoint) => {
+                const win = qItem.Window.window;
+                if (!win || qItem.trackId.length === 0) return;
+                const pt = qItem.mapToItem(win.contentItem, eventPoint.position.x, eventPoint.position.y);
+                Backend.requestTrackMenu(qItem.trackId, qItem.title, true, pt.x, pt.y);
+            }
+        }
+    }
+
+    // 3-Zone Orbital Stage (Attached Left Drop Queue · Living Wave Orb · Wave Wheel Arc)
     Item {
         id: splitContainer
         anchors.fill: parent
-        anchors.topMargin: root.topInset
-        anchors.bottomMargin: root.bottomInset
-        anchors.leftMargin: Appearance.sizes.pageMargin
+        anchors.topMargin: root.threeColumn ? 0 : root.topInset
+        anchors.bottomMargin: root.threeColumn ? 0 : root.bottomInset
+        anchors.leftMargin: root.threeColumn ? 0 : Appearance.sizes.pageMargin
         anchors.rightMargin: Appearance.sizes.pageMargin
 
+        readonly property int gap: root.compact ? 12 : 20
+        readonly property int queueWidth: root.threeColumn
+            ? Math.min(352, Math.max(276, Math.round(width * 0.265)))
+            : Math.min(400, Math.max(270, Math.round(width * 0.44)))
+        readonly property int wheelWidth: root.threeColumn
+            ? Math.min(340, Math.max(264, Math.round(width * 0.265)))
+            : queueWidth
+
+        SegmentedControl {
+            id: narrowSwitch
+            visible: !root.threeColumn
+            x: splitContainer.width - splitContainer.queueWidth
+            y: 0
+            width: splitContainer.queueWidth
+            segmentWidth: Math.floor((splitContainer.queueWidth - 8) / 2)
+            segments: [root.segWheel, root.segQueue]
+            currentIndex: root.narrowRightTab
+            onActivated: idx => root.narrowRightTab = idx
+        }
+
+        // Concave top-left liquid fillet connecting the queue drop to the sidebar frame
+        Item {
+            id: dropTopFillet
+            visible: root.threeColumn
+            x: 0
+            y: leftQueuePane.y - leftQueuePane.dropFillet
+            width: leftQueuePane.dropFillet
+            height: leftQueuePane.dropFillet
+            clip: true
+            z: leftQueuePane.z
+
+            Rectangle {
+                x: -leftQueuePane.dropFillet
+                y: -2 * leftQueuePane.dropFillet
+                width: 4 * leftQueuePane.dropFillet
+                height: 4 * leftQueuePane.dropFillet
+                radius: 2 * leftQueuePane.dropFillet
+                color: "transparent"
+                border.width: leftQueuePane.dropFillet
+                border.color: Appearance.colors.layer0
+            }
+        }
+
+        // Concave bottom-left liquid fillet connecting the queue drop to the sidebar frame
+        Item {
+            id: dropBottomFillet
+            visible: root.threeColumn
+            x: 0
+            y: leftQueuePane.y + leftQueuePane.height
+            width: leftQueuePane.dropFillet
+            height: leftQueuePane.dropFillet
+            clip: true
+            z: leftQueuePane.z
+
+            Rectangle {
+                x: -leftQueuePane.dropFillet
+                y: -leftQueuePane.dropFillet
+                width: 4 * leftQueuePane.dropFillet
+                height: 4 * leftQueuePane.dropFillet
+                radius: 2 * leftQueuePane.dropFillet
+                color: "transparent"
+                border.width: leftQueuePane.dropFillet
+                border.color: Appearance.colors.layer0
+            }
+        }
+
         // ====================================================================
-        // LEFT COLUMN: Fixed-Height Scrollable Wave Queue Card
+        // LEFT COLUMN (or Tab 1 when narrow): Attached Drop Queue Drawer
         // ====================================================================
         Rectangle {
             id: leftQueuePane
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: root.compact
-                ? Math.round(parent.width * 0.45)
-                : Math.min(500, Math.max(360, Math.round(parent.width * 0.41)))
-            radius: 22
-            color: Qt.rgba(Appearance.colors.surfaceContainerLow.r,
-                           Appearance.colors.surfaceContainerLow.g,
-                           Appearance.colors.surfaceContainerLow.b, 0.56)
-            border.width: 1
+            readonly property int dropFillet: Math.max(16, Math.round(28 * AppSettings.roundingScale))
+            readonly property int dropRightRadius: Math.max(16, Math.round(32 * AppSettings.roundingScale))
+
+            x: root.threeColumn ? 0 : (splitContainer.width - width)
+            y: root.threeColumn
+                ? Math.max(dropFillet + 4, root.topInset - 20)
+                : (narrowSwitch.height + 10)
+            width: splitContainer.queueWidth
+            height: root.threeColumn
+                ? Math.max(220, splitContainer.height - y - Math.max(dropFillet + 4, root.bottomInset - 28))
+                : (splitContainer.height - y)
+            visible: root.threeColumn || root.narrowRightTab === 1
+            topLeftRadius: root.threeColumn ? 0 : 22
+            bottomLeftRadius: root.threeColumn ? 0 : 22
+            topRightRadius: root.threeColumn ? dropRightRadius : 22
+            bottomRightRadius: root.threeColumn ? dropRightRadius : 22
+            color: root.threeColumn
+                ? Appearance.colors.layer0
+                : Qt.rgba(Appearance.colors.surfaceContainerLow.r,
+                          Appearance.colors.surfaceContainerLow.g,
+                          Appearance.colors.surfaceContainerLow.b, 0.56)
+            border.width: root.threeColumn ? 0 : 1
             border.color: Qt.rgba(Appearance.colors.outlineVariant.r,
                                   Appearance.colors.outlineVariant.g,
                                   Appearance.colors.outlineVariant.b, 0.25)
@@ -377,23 +725,10 @@ FocusScope {
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.topMargin: 14
-                anchors.leftMargin: 16
+                anchors.topMargin: 16
+                anchors.leftMargin: 18
                 anchors.rightMargin: 14
-                height: 42
-
-                ShapeIcon {
-                    id: headerIcon
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    size: 36
-                    iconSize: 18
-                    shape: "sunny"
-                    hoverShape: "cookie9"
-                    symbol: "my_wave"
-                    color: Appearance.colors.primaryContainer
-                    iconColor: Appearance.colors.onPrimaryContainer
-                }
+                height: 36
 
                 // Quick Wave Actions (Dislike / Like / Next)
                 Row {
@@ -404,16 +739,16 @@ FocusScope {
 
                     IconButton {
                         symbol: "thumb_down"
-                        size: 34
-                        iconSize: 18
+                        size: 32
+                        iconSize: 17
                         tooltip: "Меньше такого"
                         enabled: root.inWave
                         onClicked: Backend.dislikeNow()
                     }
                     IconButton {
                         symbol: Backend.nowLiked && root.inWave ? "favorite" : "favorite_border"
-                        size: 34
-                        iconSize: 19
+                        size: 32
+                        iconSize: 18
                         toggled: Backend.nowLiked && root.inWave
                         burst: "hearts"
                         tooltip: "Мне нравится"
@@ -422,8 +757,8 @@ FocusScope {
                     }
                     TransportButton {
                         symbol: "skip_next"
-                        size: 34
-                        iconSize: 21
+                        size: 32
+                        iconSize: 20
                         iconColor: Appearance.colors.primary
                         effect: TransportButton.NudgeRight
                         hoverShape: "pill"
@@ -433,30 +768,15 @@ FocusScope {
                     }
                 }
 
-                Column {
-                    anchors.left: headerIcon.right
-                    anchors.leftMargin: 10
+                TitleText {
+                    anchors.left: parent.left
                     anchors.right: headerActions.left
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 1
-
-                    TitleText {
-                        width: parent.width
-                        text: "Поток волны"
-                        font.pixelSize: 19
-                        font.weight: Font.Bold
-                        elide: Text.ElideRight
-                    }
-                    StyledText {
-                        width: parent.width
-                        text: root.inWave
-                            ? ("Сейчас: " + Backend.nowTitle)
-                            : "Очередь персональных рекомендаций"
-                        font.pixelSize: Appearance.fontSize.smallest
-                        color: Appearance.colors.onSurfaceVariant
-                        elide: Text.ElideRight
-                    }
+                    text: "Поток"
+                    font.pixelSize: 18
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
                 }
             }
 
@@ -467,15 +787,16 @@ FocusScope {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                anchors.leftMargin: 6
-                anchors.rightMargin: 6
-                anchors.bottomMargin: 8
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                anchors.bottomMargin: 12
 
                 ListView {
                     id: waveTrackList
                     anchors.fill: parent
-                    topMargin: 10
+                    topMargin: 14
                     bottomMargin: 14
+                    spacing: 2
                     clip: true
                     reuseItems: true
                     boundsBehavior: Flickable.StopAtBounds
@@ -671,11 +992,11 @@ FocusScope {
                     layer.enabled: true
                     layer.effect: ShaderEffect {
                         property variant source
-                        property real edge: 0.05
+                        property real edge: 0.025
                         fragmentShader: "qrc:/shaders/edge_fade.frag.qsb"
                     }
 
-                    delegate: TrackRow {
+                    delegate: WaveQueueItem {
                         width: waveTrackList.width
                     }
                 }
@@ -690,7 +1011,8 @@ FocusScope {
                     height: 28
                     radius: 14
                     width: waveJumpText.implicitWidth + 22
-                    visible: root.inWave && waveTrackList.scrolledAway && Backend.tracks.count > 0
+                    Reveal.shown: root.inWave && waveTrackList.scrolledAway && Backend.tracks.count > 0
+                    Reveal.scaleFrom: 0.85
                     color: waveJumpMouse.containsMouse
                         ? Appearance.colors.primary
                         : Appearance.colors.surfaceContainerHighest
@@ -727,7 +1049,7 @@ FocusScope {
                     LoadingSpinner { anchors.horizontalCenter: parent.horizontalCenter }
                     StyledText {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: "Настраиваем Мою волну…"
+                        text: "Подбираем треки…"
                         color: Appearance.colors.onSurfaceVariant
                     }
                 }
@@ -744,17 +1066,20 @@ FocusScope {
         }
 
         // ====================================================================
-        // RIGHT COLUMN: Living Wave Orb Stage + Horizontal Vibe Pills
+        // CENTER STAGE: Living Wave Orb + Backdrop Shapes + Controls
         // ====================================================================
         Item {
-            id: rightStage
-            anchors.left: leftQueuePane.right
-            anchors.leftMargin: root.compact ? 16 : 28
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
+            id: centerStage
+            x: root.threeColumn ? (splitContainer.queueWidth + splitContainer.gap) : 0
+            y: root.threeColumn ? root.topInset : 0
+            width: root.threeColumn
+                ? Math.max(260, splitContainer.width - splitContainer.queueWidth - splitContainer.wheelWidth - splitContainer.gap * 2)
+                : Math.max(260, splitContainer.width - splitContainer.queueWidth - splitContainer.gap)
+            height: root.threeColumn
+                ? Math.max(200, splitContainer.height - root.topInset - root.bottomInset)
+                : splitContainer.height
 
-            // Expressive M3 shapes framing the open right stage (kept cleanly in-bounds)
+            // Expressive M3 shapes framing the open center stage (kept cleanly in-bounds)
             Item {
                 id: waveM3Backdrop
                 anchors.fill: parent
@@ -784,12 +1109,12 @@ FocusScope {
                     MaterialShape {
                         required property int index
                         readonly property var spec: waveM3Backdrop.shapeSpecs[index]
-                        readonly property real baseDim: Math.min(rightStage.width, rightStage.height)
+                        readonly property real baseDim: Math.min(centerStage.width, centerStage.height)
 
                         width: Math.max(76, Math.round(baseDim * spec.sizeRatio))
                         height: width
-                        x: spec.nx * rightStage.width - width * 0.5
-                        y: spec.ny * rightStage.height - height * 0.5
+                        x: spec.nx * centerStage.width - width * 0.5
+                        y: spec.ny * centerStage.height - height * 0.5
                         shape: spec.shape
                         color: waveM3Backdrop.shapeTint(spec.tone, spec.alpha)
                         spinAngle: spec.angle
@@ -806,7 +1131,7 @@ FocusScope {
                 y: orbColumn.y + coreStage.y + (coreStage.height - height) * 0.5
                 width: root.stageOrbDiameter * 1.24
                 height: width
-                intensity: root.wavePlaying ? (0.34 + root.smoothOuterEnergy * 0.28) : 0.24
+                intensity: root.wavePlaying ? (0.16 + root.smoothOuterEnergy * 0.16) : 0.12
                 glowRadius: 96
                 cornerRadius: width / 2
                 circular: true
@@ -826,7 +1151,7 @@ FocusScope {
                 y: orbColumn.y + coreStage.y + (coreStage.height - height) * 0.5
                 width: root.innerOrbSize * 1.08
                 height: width
-                intensity: root.wavePlaying ? (0.56 + root.smoothMidEnergy * 0.24) : 0.38
+                intensity: root.wavePlaying ? (0.34 + root.smoothMidEnergy * 0.18) : 0.22
                 glowRadius: 54
                 cornerRadius: width / 2
                 circular: true
@@ -916,7 +1241,7 @@ FocusScope {
                             squiggleFollowsPlayback: true
                             squiggleAmplitudeBoost: 1.25 + root.beatEnergy * 1.15
                             squiggleColor: root.accentPrimary
-                            dim: coreHover.hovered ? 0.24 : 0.34
+                            dim: coreHover.hovered ? 0.40 : 0.48
                             Behavior on dim { ElementMoveFast {} }
                             loading: Backend.listLoading || root.applying
                             source: AppSettings.waveOrbArtwork && root.inWave && Backend.hasCover ? Backend.nowCover : ""
@@ -942,35 +1267,42 @@ FocusScope {
                         }
 
                         Column {
+                            id: orbControls
                             anchors.centerIn: parent
-                            width: parent.width * 0.84
-                            spacing: root.compact ? 6 : 8
+                            width: parent.width * 0.80
+                            readonly property bool smallOrb: width < 176
+                            spacing: smallOrb ? 4 : 8
 
                             Rectangle {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                width: root.compact ? 54 : 66
+                                width: orbControls.smallOrb ? 40 : 64
                                 height: width
                                 radius: width * 0.5
-                                color: Qt.rgba(1, 1, 1, coreHover.hovered ? 0.28 : 0.18)
+                                color: coreHover.hovered ? Appearance.colors.primaryHover : Appearance.colors.primary
                                 border.width: 1
-                                border.color: Qt.rgba(1, 1, 1, 0.42)
+                                border.color: Qt.alpha(Appearance.colors.onPrimary, 0.12)
                                 Behavior on color { ElementMoveFastColor {} }
 
                                 MaterialSymbol {
                                     anchors.centerIn: parent
                                     text: root.applying || Backend.listLoading ? "hourglass_top"
                                         : (root.wavePlaying ? "pause" : "play_arrow")
-                                    iconSize: root.compact ? 28 : 36
+                                    iconSize: orbControls.smallOrb ? 24 : 36
                                     fill: 1
-                                    color: "white"
+                                    color: Appearance.colors.onPrimary
                                 }
                             }
 
                             TitleText {
+                                id: orbTitle
                                 width: parent.width
                                 horizontalAlignment: Text.AlignHCenter
-                                text: Backend.listTitle || "Моя волна"
-                                font.pixelSize: root.compact ? 22 : 29
+                                text: Backend.listTitle.replace(/^Моя волна\s*·\s*/, "") || "Моя волна"
+                                font.pixelSize: orbControls.smallOrb ? 16 : 24
+                                fontSizeMode: Text.HorizontalFit
+                                minimumPixelSize: orbControls.smallOrb ? 13 : 18
+                                maximumLineCount: orbControls.smallOrb ? 3 : 2
+                                wrapMode: Text.Wrap
                                 font.weight: Font.Bold
                                 color: "white"
                                 style: Text.Raised
@@ -981,7 +1313,8 @@ FocusScope {
                             StyledText {
                                 width: parent.width
                                 horizontalAlignment: Text.AlignHCenter
-                                text: root.applying ? "Настраиваем поток…"
+                                visible: orbTitle.lineCount < 3 || root.innerOrbSize >= 180
+                                text: root.applying ? "Подбираем треки…"
                                     : (root.wavePlaying ? "В эфире"
                                     : (root.inWave ? "На паузе" : "Запустить поток"))
                                 font.pixelSize: Appearance.fontSize.smaller
@@ -995,7 +1328,7 @@ FocusScope {
                     }
                 }
 
-                // 2. Horizontal Row of Vibe / Active Filter Pills + "Настроить волну"
+                // 2. Active Filter Pills + Tuner Controls
                 Column {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: parent.width
@@ -1003,6 +1336,7 @@ FocusScope {
 
                     Row {
                         anchors.horizontalCenter: parent.horizontalCenter
+                        visible: root.activeFilterCount > 0
                         spacing: 8
 
                         // Active selected filters (with one-click removal)
@@ -1043,59 +1377,254 @@ FocusScope {
                                 }
                             }
                         }
-
-                        // Quick preset chips in one horizontal row when no filter is active
-                        Repeater {
-                            model: root.activeFilterCount === 0 ? root.quickPresetItems : []
-                            delegate: Chip {
-                                required property var modelData
-                                text: modelData.name
-                                chosen: false
-                                enabled: !root.applying && (!root.fetching || root.groups.length > 0)
-                                onClicked: root.selectAndApply(modelData.key, modelData.seed)
-                            }
-                        }
                     }
 
-                    // "Настроить волну" Pill Button centered underneath
-                    Button {
-                        id: tuneBtn
+                    // "Настроить волну" + Refresh Wheel Controls centered underneath
+                    Row {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        implicitHeight: 38
-                        implicitWidth: tuneRow.implicitWidth + 32
-                        hoverEnabled: true
-                        scale: down ? 0.95 : (hovered ? 1.03 : 1)
-                        Behavior on scale { enabled: !Appearance.performanceMode; Bounce {} }
-                        onClicked: root.settingsOpen = true
+                        spacing: 8
 
-                        contentItem: Row {
-                            id: tuneRow
-                            anchors.centerIn: parent
-                            spacing: 7
-                            MaterialSymbol {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "tune"
-                                iconSize: 18
-                                color: Appearance.colors.onSecondaryContainer
+                        Button {
+                            id: tuneBtn
+                            implicitHeight: 38
+                            implicitWidth: tuneRow.implicitWidth + 32
+                            hoverEnabled: true
+                            scale: down ? 0.95 : (hovered ? 1.03 : 1)
+                            Behavior on scale { enabled: !Appearance.performanceMode; Bounce {} }
+                            onClicked: root.settingsOpen = true
+
+                            contentItem: Row {
+                                id: tuneRow
+                                anchors.centerIn: parent
+                                spacing: 7
+                                MaterialSymbol {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "tune"
+                                    iconSize: 18
+                                    color: Appearance.colors.onSecondaryContainer
+                                }
+                                StyledText {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: root.activeFilterCount > 0
+                                        ? ("Настроить волну · " + root.activeFilterCount)
+                                        : "Настроить волну"
+                                    font.pixelSize: Appearance.fontSize.smaller
+                                    font.weight: Font.DemiBold
+                                    color: Appearance.colors.onSecondaryContainer
+                                }
                             }
-                            StyledText {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: root.activeFilterCount > 0
-                                    ? ("Настроить волну · " + root.activeFilterCount)
-                                    : "Настроить волну"
-                                font.pixelSize: Appearance.fontSize.smaller
-                                font.weight: Font.DemiBold
-                                color: Appearance.colors.onSecondaryContainer
+                            background: Rectangle {
+                                radius: 19
+                                color: tuneBtn.hovered
+                                    ? Appearance.colors.secondaryContainerHover
+                                    : Appearance.colors.secondaryContainer
+                                Behavior on color { ElementMoveFastColor {} }
                             }
                         }
-                        background: Rectangle {
-                            radius: 19
-                            color: tuneBtn.hovered
-                                ? Appearance.colors.secondaryContainerHover
-                                : Appearance.colors.secondaryContainer
-                            Behavior on color { ElementMoveFastColor {} }
+
+                        IconButton {
+                            variant: IconButton.Tonal
+                            size: 38
+                            iconSize: 18
+                            symbol: "refresh"
+                            tooltip: "Обновить подборки"
+                            enabled: !root.fetching && !root.applying
+                            onClicked: root.reload()
                         }
                     }
+                }
+            }
+        }
+
+        // ====================================================================
+        // RIGHT COLUMN (or Tab 0 when narrow): Orbital Wave Wheel Arc
+        // ====================================================================
+        Item {
+            id: wheelPane
+            x: splitContainer.width - width
+            y: root.threeColumn ? root.topInset : (narrowSwitch.height + 10)
+            width: splitContainer.wheelWidth
+            height: root.threeColumn
+                ? Math.max(200, splitContainer.height - root.topInset - root.bottomInset)
+                : (splitContainer.height - y)
+            visible: root.threeColumn || root.narrowRightTab === 0
+
+            ListView {
+                id: wheelList
+                anchors.fill: parent
+                topMargin: 20
+                bottomMargin: 20
+                spacing: 8
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                reuseItems: true
+                model: root.wheelDisplayItems
+
+                FastWheel { target: wheelList }
+
+                layer.enabled: !Appearance.performanceMode
+                layer.effect: ShaderEffect {
+                    property variant source
+                    property real edge: 0.03
+                    fragmentShader: "qrc:/shaders/edge_fade.frag.qsb"
+                }
+
+                delegate: T.AbstractButton {
+                    id: wheelItem
+
+                    required property int index
+                    required property var modelData
+                    readonly property bool isActive: modelData.isWheel
+                        ? (root.activeWheelId === modelData.id)
+                        : (root.selected[modelData.key] === modelData.seed)
+
+                    readonly property real itemCenterY: (y - wheelList.contentY) + height * 0.5
+                    readonly property real norm: Math.max(-1.25, Math.min(1.25, (itemCenterY - wheelList.height * 0.5) / Math.max(1, wheelList.height * 0.5)))
+                    readonly property real focusFactor: Math.max(0, 1.0 - Math.abs(norm) * 0.82)
+                    readonly property real arcOffset: (1.0 - Math.min(1.0, norm * norm)) * 22
+
+                    width: wheelList.width
+                    height: 64
+                    hoverEnabled: true
+                    focusPolicy: Qt.TabFocus
+                    enabled: !root.applying
+
+                    onClicked: {
+                        if (wheelItem.modelData.isWheel) root.applyWheelPreset(wheelItem.modelData.id);
+                        else root.selectAndApply(wheelItem.modelData.key, wheelItem.modelData.seed);
+                    }
+
+                    contentItem: Item {
+                        anchors.fill: parent
+
+                        Rectangle {
+                            id: wheelPill
+                            property real interactionScale: wheelItem.down ? 0.96 : (wheelItem.hovered ? 1.02 : 1.0)
+                            Behavior on interactionScale {
+                                enabled: !Appearance.performanceMode
+                                NumberAnimation {
+                                    duration: Appearance.motion(180)
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: Appearance.curves.expressiveFastSpatial
+                                }
+                            }
+
+                            x: wheelItem.arcOffset
+                            width: Math.max(0, parent.width - wheelItem.arcOffset - 12)
+                            height: parent.height
+                            radius: Math.max(12, Math.round(22 * AppSettings.roundingScale))
+                            opacity: (wheelItem.isActive || wheelItem.hovered)
+                                ? 1.0
+                                : 0.68 + 0.32 * wheelItem.focusFactor
+                            scale: (0.90 + wheelItem.focusFactor * 0.10) * interactionScale
+                            transformOrigin: Item.Left
+                            color: wheelItem.isActive
+                                ? Qt.alpha(Appearance.colors.secondaryContainer, 0.85)
+                                : (wheelItem.hovered
+                                    ? Qt.alpha(Appearance.colors.surfaceContainerHighest, 0.65)
+                                    : "transparent")
+                            border.width: wheelItem.visualFocus ? 2 : 0
+                            border.color: Appearance.colors.primary
+
+                            Behavior on color { ElementMoveFastColor {} }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 12
+                                spacing: 12
+
+                                Item {
+                                    Layout.preferredWidth: 46
+                                    Layout.preferredHeight: 46
+                                    readonly property bool isControlAccent: wheelItem.modelData.style === "CONTROL_ACCENT"
+                                    readonly property bool showArtwork: AppSettings.coversEnabled
+                                        && !isControlAccent
+                                        && wheelItem.modelData.coverUrl.length > 0
+
+                                    ArtworkImage {
+                                        anchors.fill: parent
+                                        visible: parent.showArtwork
+                                        circular: wheelItem.modelData.entityType === "artist"
+                                        squiggly: false
+                                        borderWidth: 1
+                                        borderColor: Qt.alpha(Appearance.colors.outlineVariant, 0.35)
+                                        source: parent.showArtwork ? wheelItem.modelData.coverUrl : ""
+                                        placeholderSymbol: root.wheelSymbolFor(wheelItem.modelData)
+                                        fallbackKey: wheelItem.modelData.name
+                                    }
+
+                                    ShapeIcon {
+                                        anchors.centerIn: parent
+                                        visible: !parent.showArtwork
+                                        size: 46
+                                        iconSize: 21
+                                        shape: parent.isControlAccent ? "sunny" : root.wheelShapeFor(wheelItem.index)
+                                        symbol: root.wheelSymbolFor(wheelItem.modelData)
+                                        color: wheelItem.isActive
+                                            ? Appearance.colors.primary
+                                            : (parent.isControlAccent
+                                                ? Appearance.colors.primaryContainer
+                                                : root.wheelTintColor(wheelItem.modelData.accentColor, Appearance.colors.surfaceContainerHighest))
+                                        iconColor: wheelItem.isActive
+                                            ? Appearance.colors.onPrimary
+                                            : (parent.isControlAccent
+                                                ? Appearance.colors.onPrimaryContainer
+                                                : Appearance.colors.onSurface)
+                                        hovered: wheelItem.hovered
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignVCenter
+                                    spacing: 1
+
+                                    StyledText {
+                                        Layout.fillWidth: true
+                                        visible: text.length > 0
+                                        text: wheelItem.modelData.subtitle
+                                        elide: Text.ElideRight
+                                        font.pixelSize: 11
+                                        color: wheelItem.isActive
+                                            ? Qt.alpha(Appearance.colors.onSecondaryContainer, 0.78)
+                                            : Appearance.colors.onSurfaceVariant
+                                    }
+
+                                    StyledText {
+                                        Layout.fillWidth: true
+                                        text: wheelItem.modelData.name
+                                        elide: Text.ElideRight
+                                        font.pixelSize: 14
+                                        font.weight: (wheelItem.isActive || wheelItem.focusFactor > 0.75) ? Font.DemiBold : Font.Medium
+                                        color: wheelItem.isActive
+                                            ? Appearance.colors.onSecondaryContainer
+                                            : Appearance.colors.onSurface
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HoverHandler {
+                        cursorShape: Qt.PointingHandCursor
+                    }
+                }
+            }
+
+            Column {
+                anchors.centerIn: parent
+                spacing: 10
+                Reveal.shown: root.wheelDisplayItems.length === 0 && root.fetching
+                LoadingSpinner {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    running: root.wheelDisplayItems.length === 0 && root.fetching
+                }
+                StyledText {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "Загрузка подборок…"
+                    font.pixelSize: Appearance.fontSize.smaller
+                    color: Appearance.colors.onSurfaceVariant
                 }
             }
         }
@@ -1172,7 +1701,7 @@ FocusScope {
                         StyledText {
                             Layout.fillWidth: true
                             elide: Text.ElideRight
-                            text: "Выберите настроение, характер или язык потока"
+                            text: "Выберите настроение, характер музыки или язык песен"
                             font.pixelSize: Appearance.fontSize.smaller
                             color: Appearance.colors.onSurfaceVariant
                         }
@@ -1207,6 +1736,113 @@ FocusScope {
                         id: groupsCol
                         width: tunerFlick.width
                         spacing: 16
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            visible: root.wheelPresets.length > 0
+
+                            StyledText {
+                                text: "По интересам"
+                                font.pixelSize: Appearance.fontSize.smaller
+                                font.weight: Font.DemiBold
+                                color: Appearance.colors.onSurfaceVariant
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 7
+
+                                Repeater {
+                                    model: root.wheelPresets
+                                    delegate: Button {
+                                        id: wheelChip
+                                        required property var modelData
+                                        readonly property bool isAccent: modelData.style === "CONTROL_ACCENT"
+                                        readonly property bool hasCover: AppSettings.coversEnabled && !isAccent && (modelData.cover_url || "").length > 0
+                                        implicitHeight: 36
+                                        implicitWidth: wheelChipRow.implicitWidth + (hasCover ? 20 : 24)
+                                        leftPadding: hasCover ? 6 : 12
+                                        rightPadding: 14
+                                        hoverEnabled: true
+                                        enabled: !root.applying && !root.fetching
+                                        opacity: enabled ? 1 : 0.5
+                                        scale: down ? 0.95 : (hovered ? 1.03 : 1)
+                                        Behavior on scale { enabled: !Appearance.performanceMode; Bounce {} }
+                                        onClicked: root.applyWheelPreset(modelData.id)
+
+                                        ToolTip.visible: wheelChip.hovered && (modelData.description || "").length > 0
+                                        ToolTip.delay: 450
+                                        ToolTip.text: modelData.description || ""
+
+                                        contentItem: Row {
+                                            id: wheelChipRow
+                                            spacing: 7
+
+                                            MaterialSymbol {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                visible: wheelChip.isAccent
+                                                text: wheelChip.modelData.id === "user:onyourwave" ? "undo" : "shuffle"
+                                                iconSize: 16
+                                                color: Appearance.colors.onSecondaryContainer
+                                            }
+
+                                            Rectangle {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                visible: wheelChip.hasCover
+                                                width: 24
+                                                height: 24
+                                                radius: wheelChip.modelData.entity_type === "artist" ? 12 : 8
+                                                color: Appearance.colors.surfaceContainerHighest
+                                                clip: true
+
+                                                Image {
+                                                    anchors.fill: parent
+                                                    source: wheelChip.hasCover ? wheelChip.modelData.cover_url : ""
+                                                    sourceSize: Qt.size(48, 48)
+                                                    fillMode: Image.PreserveAspectCrop
+                                                    asynchronous: true
+                                                    smooth: true
+                                                }
+                                            }
+
+                                            StyledText {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: wheelChip.modelData.name
+                                                font.pixelSize: Appearance.fontSize.smaller
+                                                font.weight: wheelChip.isAccent ? Font.DemiBold : Font.Medium
+                                                color: wheelChip.isAccent
+                                                    ? Appearance.colors.onSecondaryContainer
+                                                    : Appearance.colors.onSurface
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                        }
+
+                                        background: Rectangle {
+                                            radius: 18
+                                            color: wheelChip.isAccent
+                                                ? (wheelChip.hovered
+                                                    ? Appearance.colors.secondaryContainerHover
+                                                    : Appearance.colors.secondaryContainer)
+                                                : (wheelChip.hovered
+                                                    ? Qt.rgba(Appearance.colors.surfaceContainerHighest.r,
+                                                              Appearance.colors.surfaceContainerHighest.g,
+                                                              Appearance.colors.surfaceContainerHighest.b, 0.92)
+                                                    : Qt.rgba(Appearance.colors.surfaceContainerHigh.r,
+                                                              Appearance.colors.surfaceContainerHigh.g,
+                                                              Appearance.colors.surfaceContainerHigh.b, 0.72))
+                                            border.width: wheelChip.visualFocus ? 2 : 1
+                                            border.color: wheelChip.visualFocus
+                                                ? Appearance.colors.primary
+                                                : Qt.rgba(Appearance.colors.outlineVariant.r,
+                                                          Appearance.colors.outlineVariant.g,
+                                                          Appearance.colors.outlineVariant.b, 0.45)
+                                            Behavior on color { ElementMoveFastColor {} }
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                         Repeater {
                             model: root.groups
@@ -1286,7 +1922,7 @@ FocusScope {
                         variant: TextButton.Filled
                         wavy: applyWaveButton.enabled
                         symbol: "my_wave"
-                        text: root.applying ? "Настраиваем…" : "Поймать волну"
+                        text: root.applying ? "Настраиваем…" : "Применить"
                         enabled: !root.applying && !root.fetching
                         onClicked: {
                             root.applying = true;

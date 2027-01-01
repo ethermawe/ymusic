@@ -63,7 +63,7 @@ QtObject {
     }
     readonly property FontSizes fontSize: FontSizes {}
 
-    readonly property string fontFamily: AppSettings.customFontFamily.length > 0
+    readonly property string fontFamily: Theme.supportsInterfaceFont(AppSettings.customFontFamily)
         ? AppSettings.customFontFamily
         : Theme.fontFamily
     readonly property string monoFontFamily: Theme.monoFontFamily

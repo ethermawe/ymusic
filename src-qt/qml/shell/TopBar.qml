@@ -41,6 +41,15 @@ Item {
         search.focusField()
     }
 
+    function submitSearch(query: string) {
+        dismissSearch()
+        search.text = query
+        if (query.length > 0) {
+            Backend.feature({action: "search", query: query,
+                filter: query === Backend.searchQuery ? Backend.searchFilter : "all"})
+        }
+    }
+
     function dismissSearch() {
         suggestTimer.stop()
         search.clearFocus()
@@ -204,7 +213,7 @@ Item {
 
     Timer {
         id: suggestTimer
-        interval: 220
+        interval: 140
         onTriggered: {
             if (search.editing && search.text.trim().length > 0 && Backend.loggedIn) {
                 Backend.feature({action: "search_suggest", part: search.text.trim()})
@@ -219,10 +228,13 @@ Item {
         z: editing ? 9 : 0
         width: {
             if (!visible) return 0
-            return editing ? Math.max(140, Math.min(340, root.searchRightEdge - root.searchLeftEdge)) : root.reservedSearchWidth
+            return editing ? Math.max(140, Math.min(420, root.searchRightEdge - root.searchLeftEdge)) : root.reservedSearchWidth
         }
         placeholder: qsTr("Поиск музыки…")
+        navigateSuggestions: suggestionsPopup.suggestionsOpen
+        onNavigate: direction => suggestionsPopup.moveSelection(direction)
         onTextChanged: {
+            suggestionsPopup.resetSelection()
             if (editing && text.trim().length > 0) {
                 suggestTimer.restart()
             } else {
@@ -233,17 +245,15 @@ Item {
             }
         }
         onEditingChanged: {
+            suggestionsPopup.resetSelection()
             if (editing && Backend.loggedIn) {
                 if (text.trim().length > 0) suggestTimer.restart()
                 else Backend.feature({action: "search_suggest", part: ""})
             }
         }
         onAccepted: {
-            const query = text.trim()
-            root.dismissSearch()
-            if (query.length > 0) {
-                Backend.search(query)
-            }
+            if (suggestionsPopup.activateSelection()) return
+            root.submitSearch(text.trim())
         }
 
         Behavior on width {
@@ -254,8 +264,49 @@ Item {
     Rectangle {
         id: suggestionsPopup
         readonly property string trimmedPart: search.text.trim()
-        readonly property bool hasBest: Boolean(Backend.searchSuggestBest && Backend.searchSuggestBest.title)
-        readonly property bool hasSuggestData: Backend.searchQuickTracks.length > 0 || hasBest || Backend.searchSuggestions.length > 0
+        readonly property bool currentResults: trimmedPart.length > 0 && Backend.searchSuggestPart === trimmedPart
+        readonly property bool hasBest: currentResults && Boolean(Backend.searchSuggestBest?.title)
+        readonly property var quickTracks: currentResults ? Backend.searchQuickTracks : []
+        readonly property var queries: currentResults ? Backend.searchSuggestions.slice(0, 5) : []
+        readonly property bool hasSuggestData: quickTracks.length > 0 || hasBest || queries.length > 0
+        property string selectedKey: ""
+
+        function resetSelection() {
+            selectedKey = ""
+            suggestScroll.contentY = 0
+        }
+
+        function options() {
+            return Array.from(suggestColumn.children).filter(item => item.visible && item.optionKey !== undefined)
+                .sort((a, b) => a.y - b.y)
+        }
+
+        function moveSelection(direction) {
+            const rows = options()
+            if (!rows.length) return
+            const index = rows.findIndex(item => item.optionKey === selectedKey)
+            const next = index < 0 ? (direction > 0 ? 0 : rows.length - 1)
+                                   : (index + direction + rows.length) % rows.length
+            selectedKey = rows[next].optionKey
+            ensureSelectionVisible()
+        }
+
+        function ensureSelectionVisible() {
+            if (!selectedKey) return
+            const row = options().find(item => item.optionKey === selectedKey)
+            if (!row) return
+            suggestScroll.contentY = Math.max(0, Math.min(row.y,
+                Math.max(suggestScroll.contentY, row.y + row.height - suggestScroll.height)))
+        }
+
+        function activateSelection() {
+            if (!suggestionsOpen || !selectedKey) return false
+            const row = options().find(item => item.optionKey === selectedKey)
+            if (!row) return false
+            row.activate()
+            return true
+        }
+
         readonly property var matchedHistory: {
             if (trimmedPart.length === 0) return Backend.searchHistory
             const needle = trimmedPart.toLowerCase()
@@ -307,6 +358,7 @@ Item {
 
             Column {
                 id: suggestColumn
+                onPositioningComplete: suggestionsPopup.ensureSelectionVisible()
                 width: suggestScroll.width
                 spacing: 4
 
@@ -343,11 +395,16 @@ Item {
                     model: suggestionsPopup.showingHistory ? suggestionsPopup.matchedHistory : []
                     delegate: Rectangle {
                         id: histItem
+                        readonly property string optionKey: "history:" + modelData
+                        function activate() {
+                            root.submitSearch(histItem.modelData)
+                        }
                         required property string modelData
                         width: suggestColumn.width
                         height: 34
                         radius: Appearance.rounding.small
-                        color: (histHover.hovered || removeHistHover.hovered) ? Appearance.colors.surfaceContainerHighest : "transparent"
+                        color: suggestionsPopup.selectedKey === optionKey ? Appearance.colors.secondaryContainer
+                            : (histHover.hovered || removeHistHover.hovered) ? Appearance.colors.surfaceContainerHighest : "transparent"
 
                         Behavior on color { ElementMoveFastColor {} }
 
@@ -359,11 +416,7 @@ Item {
                             anchors.bottom: parent.bottom
                             anchors.right: removeHistBtn.left
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                search.text = histItem.modelData
-                                root.dismissSearch()
-                                Backend.search(histItem.modelData)
-                            }
+                            onClicked: histItem.activate()
                         }
 
                         Row {
@@ -398,7 +451,7 @@ Item {
                             height: 26
                             opacity: (histHover.hovered || removeHistHover.hovered) ? 1 : 0.45
 
-                            Behavior on opacity { NumberAnimation { duration: 120 } }
+                            Behavior on opacity { NumberAnimation { duration: Appearance.duration(120) } }
 
                             Rectangle {
                                 anchors.fill: parent
@@ -426,11 +479,18 @@ Item {
                 // Лучший артист / альбом / плейлист с обложкой
                 Rectangle {
                     id: bestSuggestCard
+                    readonly property string optionKey: "best:" + Backend.searchSuggestBest.title
+                    function activate() {
+                        const q = suggestionsPopup.trimmedPart
+                        root.dismissSearch()
+                        Backend.feature({action: "open_search_best", source: "suggest", query: q})
+                    }
                     visible: suggestionsPopup.trimmedPart.length > 0 && suggestionsPopup.hasBest
                     width: suggestColumn.width
                     height: 52
                     radius: Appearance.rounding.small
-                    color: bestSuggestHover.hovered ? Appearance.colors.surfaceContainerHighest : Qt.alpha(Appearance.colors.primary, 0.06)
+                    color: suggestionsPopup.selectedKey === optionKey ? Appearance.colors.secondaryContainer
+                        : bestSuggestHover.hovered ? Appearance.colors.surfaceContainerHighest : Qt.alpha(Appearance.colors.primary, 0.06)
 
                     Behavior on color { ElementMoveFastColor {} }
 
@@ -487,17 +547,13 @@ Item {
 
                     HoverHandler { id: bestSuggestHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler {
-                        onTapped: {
-                            const q = suggestionsPopup.trimmedPart
-                            root.dismissSearch()
-                            Backend.feature({action: "open_search_best", source: "suggest", query: q})
-                        }
+                        onTapped: bestSuggestCard.activate()
                     }
                 }
 
                 // Быстрые треки с обложками прямо в поиске
                 StyledText {
-                    visible: suggestionsPopup.trimmedPart.length > 0 && Backend.searchQuickTracks.length > 0
+                    visible: suggestionsPopup.trimmedPart.length > 0 && suggestionsPopup.quickTracks.length > 0
                     leftPadding: 8
                     topPadding: 2
                     text: qsTr("Треки")
@@ -507,14 +563,21 @@ Item {
                 }
 
                 Repeater {
-                    model: suggestionsPopup.trimmedPart.length > 0 ? Backend.searchQuickTracks : []
+                    model: suggestionsPopup.quickTracks
                     delegate: Rectangle {
                         id: quickTrackItem
+                        readonly property string optionKey: "track:" + modelData.id
+                        function activate() {
+                            const q = suggestionsPopup.trimmedPart
+                            root.dismissSearch()
+                            Backend.feature({action: "play_quick_track", id: quickTrackItem.modelData.id, query: q})
+                        }
                         required property var modelData
                         width: suggestColumn.width
                         height: 48
                         radius: Appearance.rounding.small
-                        color: quickHover.hovered ? Appearance.colors.surfaceContainerHighest : "transparent"
+                        color: suggestionsPopup.selectedKey === optionKey ? Appearance.colors.secondaryContainer
+                            : quickHover.hovered ? Appearance.colors.surfaceContainerHighest : "transparent"
 
                         Behavior on color { ElementMoveFastColor {} }
 
@@ -541,8 +604,8 @@ Item {
                                     anchors.fill: parent
                                     radius: 6
                                     color: Qt.rgba(0, 0, 0, 0.45)
-                                    opacity: quickHover.hovered ? 1 : 0
-                                    Behavior on opacity { NumberAnimation { duration: 120 } }
+                                    opacity: quickHover.hovered || suggestionsPopup.selectedKey === quickTrackItem.optionKey ? 1 : 0
+                                    Behavior on opacity { NumberAnimation { duration: Appearance.duration(120) } }
 
                                     MaterialSymbol {
                                         anchors.centerIn: parent
@@ -588,18 +651,14 @@ Item {
 
                         HoverHandler { id: quickHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler {
-                            onTapped: {
-                                const q = suggestionsPopup.trimmedPart
-                                root.dismissSearch()
-                                Backend.feature({action: "play_quick_track", id: quickTrackItem.modelData.id, query: q})
-                            }
+                            onTapped: quickTrackItem.activate()
                         }
                     }
                 }
 
                 // Текстовые подсказки
                 StyledText {
-                    visible: suggestionsPopup.trimmedPart.length > 0 && Backend.searchSuggestions.length > 0 && (Backend.searchQuickTracks.length > 0 || suggestionsPopup.hasBest)
+                    visible: suggestionsPopup.trimmedPart.length > 0 && suggestionsPopup.queries.length > 0 && (suggestionsPopup.quickTracks.length > 0 || suggestionsPopup.hasBest)
                     leftPadding: 8
                     topPadding: 2
                     text: qsTr("Запросы")
@@ -609,14 +668,19 @@ Item {
                 }
 
                 Repeater {
-                    model: suggestionsPopup.trimmedPart.length > 0 ? Backend.searchSuggestions.slice(0, 5) : []
+                    model: suggestionsPopup.queries
                     delegate: Rectangle {
                         id: suggestItem
+                        readonly property string optionKey: "query:" + modelData
+                        function activate() {
+                            root.submitSearch(suggestItem.modelData)
+                        }
                         required property string modelData
                         width: suggestColumn.width
                         height: 34
                         radius: Appearance.rounding.small
-                        color: suggestHover.hovered ? Appearance.colors.surfaceContainerHighest : "transparent"
+                        color: suggestionsPopup.selectedKey === optionKey ? Appearance.colors.secondaryContainer
+                            : suggestHover.hovered ? Appearance.colors.surfaceContainerHighest : "transparent"
 
                         Behavior on color {
                             ElementMoveFastColor {}
@@ -657,11 +721,7 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                         }
                         TapHandler {
-                            onTapped: {
-                                search.text = suggestItem.modelData
-                                root.dismissSearch()
-                                Backend.search(suggestItem.modelData)
-                            }
+                            onTapped: suggestItem.activate()
                         }
                     }
                 }

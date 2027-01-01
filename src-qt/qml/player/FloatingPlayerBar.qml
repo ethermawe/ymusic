@@ -29,6 +29,11 @@ Item {
     implicitHeight: twoRow ? 98 : 66
     opacity: Window.active ? 1 : 0.88
 
+    Behavior on implicitHeight {
+        enabled: !Appearance.performanceMode
+        ElementMoveFast {}
+    }
+
     Behavior on opacity {
         NumberAnimation { duration: Appearance.duration(160); easing.type: Easing.OutCubic }
     }
@@ -44,7 +49,7 @@ Item {
     Rectangle {
         id: surface
         anchors.fill: parent
-        radius: 20
+        radius: Math.round(24 * AppSettings.roundingScale)
         color: root.scheme.surfaceContainerHigh
         border.width: 1
         border.color: Qt.rgba(root.scheme.outlineVariant.r, root.scheme.outlineVariant.g, root.scheme.outlineVariant.b, 0.4)
@@ -92,9 +97,9 @@ Item {
         Row {
             id: transport
             anchors.left: parent.left
-            anchors.leftMargin: root.compact ? 8 : 12
+            anchors.leftMargin: root.compact ? 8 : 16
             anchors.verticalCenter: parent.verticalCenter
-            spacing: root.tiny ? 0 : 4
+            spacing: root.tiny ? 0 : (root.width >= 820 ? 8 : 4)
 
             ModSlotHost {
                 layoutMode: "row"
@@ -199,7 +204,7 @@ Item {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.verticalCenterOffset: root.twoRow ? 0 : -4
-                width: root.tiny ? 34 : 40
+                width: root.tiny ? 34 : (root.width >= 760 ? 48 : 40)
                 height: width
                 z: 2
                 scale: artHover.hovered ? 1.12 : 1
@@ -265,6 +270,10 @@ Item {
                         weight: 600
                         color: "white"
                         opacity: artHover.hovered && Backend.hasTrack ? 1 : 0
+
+                        Behavior on opacity {
+                            NumberAnimation { duration: Appearance.duration(150); easing.type: Easing.OutCubic }
+                        }
                     }
                 }
 
@@ -533,9 +542,9 @@ Item {
         Row {
             id: utilities
             anchors.right: parent.right
-            anchors.rightMargin: root.compact ? 8 : 12
+            anchors.rightMargin: root.compact ? 8 : 16
             anchors.verticalCenter: parent.verticalCenter
-            spacing: root.tiny ? 0 : 4
+            spacing: root.tiny ? 0 : (root.width >= 820 ? 8 : 4)
             z: 3
 
             IconButton {
@@ -588,6 +597,28 @@ Item {
                 onClicked: UiState.toggleQueuePanel()
             }
 
+            IconButton {
+                id: ynisonButton
+                bounce: false
+                visible: !root.tiny && Backend.ynisonEnabled
+                anchors.verticalCenter: parent.verticalCenter
+                scheme: root.scheme
+                symbol: "devices"
+                size: root.buttonSize
+                iconSize: 20
+                toggled: ynisonPopup.visible || (!Backend.ynisonIsSelfActive && Backend.ynisonActiveDeviceId.length > 0)
+                Accessible.name: qsTr("Устройства")
+                tooltip: ynisonPopup.visible ? "" : qsTr("Устройства")
+                onClicked: ynisonPopup.visible ? ynisonPopup.close() : ynisonPopup.open()
+            }
+
+            YnisonDevicesPopup {
+                id: ynisonPopup
+                parent: ynisonButton
+                barItem: surface
+                scheme: root.scheme
+            }
+
             ModSlotHost {
                 layoutMode: "row"
                 anchors.verticalCenter: parent.verticalCenter
@@ -622,7 +653,8 @@ Item {
 
     // Two-row seek strip when window is very narrow (< 560px)
     Item {
-        visible: root.twoRow
+        opacity: root.twoRow ? 1 : 0
+        visible: opacity > 0.01
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -630,6 +662,10 @@ Item {
         anchors.rightMargin: 12
         anchors.bottomMargin: 6
         height: 26
+
+        Behavior on opacity {
+            NumberAnimation { duration: Appearance.duration(160); easing.type: Easing.OutCubic }
+        }
 
         StyledText {
             id: posLabel

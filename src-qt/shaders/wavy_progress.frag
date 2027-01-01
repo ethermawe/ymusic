@@ -34,6 +34,7 @@ layout(std140, binding = 0) uniform buf {
     float thickness;
     float handleWidth;
     float handleHeight;
+    float handleReveal;
     float gap;
     vec4 activeColor;
     vec4 trackColor;
@@ -52,10 +53,14 @@ void main()
     vec2 point = vec2(qt_TexCoord0.x * itemSize.x, (qt_TexCoord0.y - 0.5) * itemSize.y);
     float half_ = 0.5 * thickness;
     float handleX = progress * itemSize.x;
-    float handleSpace = handleWidth > 0.0 ? gap + 0.5 * handleWidth : 0.0;
+    float reveal = clamp(handleReveal, 0.0, 1.0);
+    float curHandleW = handleWidth * reveal;
+    float curHandleH = mix(thickness, handleHeight, reveal);
+    float activeSpace = reveal * (gap + 0.5 * handleWidth);
+    float trackSpace = gap + reveal * 0.5 * handleWidth;
 
     // the played part, clamped so its ends come out round
-    float activeEnd = handleX - handleSpace;
+    float activeEnd = handleX - activeSpace;
     float played = 0.0;
     if (activeEnd > half_) {
         float x = clamp(point.x, half_, activeEnd);
@@ -67,7 +72,7 @@ void main()
     }
 
     // what is left to play
-    float trackStart = handleX + (handleWidth > 0.0 ? handleSpace : gap);
+    float trackStart = handleX + trackSpace;
     float track = 0.0;
     if (trackStart < itemSize.x - half_) {
         float x = clamp(point.x, trackStart, itemSize.x - half_);
@@ -75,10 +80,13 @@ void main()
     }
 
     float handle = 0.0;
-    if (handleWidth > 0.0) {
-        vec2 q = abs(point - vec2(handleX, 0.0)) - vec2(0.5 * handleWidth, 0.5 * handleHeight) + 0.5 * handleWidth;
-        float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - 0.5 * handleWidth;
-        handle = clamp(0.5 - d, 0.0, 1.0);
+    if (reveal > 0.001 && curHandleW > 0.0) {
+        float r = 0.5 * curHandleW;
+        vec2 halfExt = vec2(r, max(r, 0.5 * curHandleH));
+        vec2 q = abs(point - vec2(handleX, 0.0)) - halfExt + r;
+        float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+        float alphaFade = min(1.0, curHandleW) * smoothstep(0.0, 0.25, reveal);
+        handle = clamp(0.5 - d, 0.0, 1.0) * alphaFade;
     }
 
     vec4 color = trackColor * track;

@@ -76,7 +76,7 @@ Item {
     }
 
     Repeater {
-        model: AppSettings.noShapes ? 0 : root.count
+        model: (AppSettings.noShapes || !AppSettings.stickersEnabled) ? 0 : root.count
 
         MaterialShape {
             id: sticker

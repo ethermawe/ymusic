@@ -6,19 +6,24 @@ import ymusic.ui
 Item {
     id: root
 
-    readonly property int activePage: UiState.activeModPageId.length > 0 ? -1 : Backend.page
+    property bool settingsSelected: false
+    readonly property int activePage: settingsSelected ? -1 : (UiState.activeModPageId.length > 0 ? -1 : Backend.page)
     property bool compact: false
-    property real expandedWidth: 220
+    readonly property int compactWidth: 88
+    readonly property int minimumExpandedWidth: 240
+    readonly property int maximumExpandedWidth: 360
+    property real expandedWidth: minimumExpandedWidth
     property bool resizing: false
     property bool toggleVisible: true
     readonly property bool isCompact: compact
     signal settingsRequested()
+    signal navigationRequested()
     signal toggleCompactRequested()
 
-    implicitWidth: isCompact ? 72 : Math.max(160, Math.min(340, expandedWidth))
+    implicitWidth: isCompact ? compactWidth : Math.max(minimumExpandedWidth, Math.min(maximumExpandedWidth, expandedWidth))
 
     Behavior on implicitWidth {
-        enabled: !Appearance.performanceMode && !root.resizing
+        enabled: !Appearance.performanceMode && !Appearance.reduceMotion && !root.resizing
         ElementMove {}
     }
 
@@ -30,10 +35,11 @@ Item {
         Item {
             visible: root.toggleVisible
             Layout.fillWidth: true
-            Layout.preferredHeight: 30
+            Layout.preferredHeight: 36
 
             StyledText {
-                visible: !root.isCompact
+                opacity: root.isCompact ? 0 : 1
+                visible: opacity > 0.01
                 anchors.left: parent.left
                 anchors.leftMargin: 6
                 anchors.right: collapseToggle.left
@@ -44,17 +50,27 @@ Item {
                 font.pixelSize: Appearance.fontSize.smaller
                 font.weight: Font.DemiBold
                 color: Appearance.colors.onSurfaceVariant
+
+                Behavior on opacity {
+                    NumberAnimation { duration: Appearance.duration(140); easing.type: Easing.OutCubic }
+                }
             }
 
             IconButton {
                 id: collapseToggle
                 x: root.isCompact ? Math.round((parent.width - width) / 2) : (parent.width - width)
                 anchors.verticalCenter: parent.verticalCenter
-                symbol: root.isCompact ? "chevron_right" : "chevron_left"
-                size: 28
-                iconSize: 18
+                symbol: root.isCompact ? "left_panel_open" : "left_panel_close"
+                size: 36
+                iconSize: 22
+                Accessible.name: tooltip
                 tooltip: root.isCompact ? qsTr("Развернуть меню") : qsTr("Свернуть меню")
                 onClicked: root.toggleCompactRequested()
+
+                Behavior on x {
+                    enabled: !Appearance.performanceMode && !Appearance.reduceMotion && !root.resizing
+                    ElementMove {}
+                }
             }
         }
 
@@ -87,11 +103,16 @@ Item {
 
                 StyledText {
                     Layout.fillWidth: true
-                    visible: !root.isCompact
+                    opacity: root.isCompact ? 0 : 1
+                    visible: opacity > 0.01
                     text: Backend.loggedIn ? Backend.userName : qsTr("Гость")
                     font.pixelSize: Appearance.fontSize.small
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: Appearance.duration(140); easing.type: Easing.OutCubic }
+                    }
                 }
 
                 IconButton {
@@ -99,8 +120,14 @@ Item {
                     size: 28
                     iconSize: 16
                     tooltip: qsTr("Выйти из аккаунта")
-                    visible: !root.isCompact && Backend.loggedIn
+                    opacity: (!root.isCompact && Backend.loggedIn) ? 1 : 0
+                    visible: opacity > 0.01
+                    enabled: !root.isCompact && Backend.loggedIn
                     onClicked: Backend.logout()
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: Appearance.duration(140); easing.type: Easing.OutCubic }
+                    }
                 }
             }
         }
@@ -131,7 +158,7 @@ Item {
                     iconShape: "softBurst"
                     symbol: "waves"
                     selected: root.activePage === 1
-                    onClicked: { UiState.closeModPage(); Backend.startWave(); }
+                    onClicked: { root.navigationRequested(); UiState.closeModPage(); Backend.startWave(); }
                 }
 
                 NavigationItem {
@@ -141,7 +168,7 @@ Item {
                     iconShape: "cookie9"
                     symbol: "home"
                     selected: root.activePage === 0
-                    onClicked: { UiState.closeModPage(); Backend.loadHome(); }
+                    onClicked: { root.navigationRequested(); UiState.closeModPage(); Backend.loadHome(); }
                 }
 
                 SectionLabel {
@@ -158,7 +185,7 @@ Item {
                     keepsShape: true
                     symbol: "favorite"
                     selected: root.activePage === 2
-                    onClicked: { UiState.closeModPage(); Backend.loadLikes(); }
+                    onClicked: { root.navigationRequested(); UiState.closeModPage(); Backend.loadLikes(); }
                 }
 
                 NavigationItem {
@@ -168,7 +195,7 @@ Item {
                     iconShape: "clamShell"
                     symbol: "download_done"
                     selected: root.activePage === 7
-                    onClicked: { UiState.closeModPage(); Backend.loadDownloads(); }
+                    onClicked: { root.navigationRequested(); UiState.closeModPage(); Backend.loadDownloads(); }
                 }
 
                 SectionLabel {
@@ -205,12 +232,12 @@ Item {
                             tooltip: AppSettings.pinnedPlaylistsExpanded ? qsTr("Свернуть закреплённые") : qsTr("Развернуть закреплённые")
                             onClicked: AppSettings.pinnedPlaylistsExpanded = !AppSettings.pinnedPlaylistsExpanded
                         }
-                        onClicked: { UiState.closeModPage(); Backend.loadPlaylists(); }
+                        onClicked: { root.navigationRequested(); UiState.closeModPage(); Backend.loadPlaylists(); }
                     }
 
                     Item {
                         id: pinnedSection
-                        readonly property bool expanded: AppSettings.pinnedPlaylistsExpanded && Backend.pinnedPlaylists.length > 0
+                        readonly property bool expanded: !root.isCompact && AppSettings.pinnedPlaylistsExpanded && Backend.pinnedPlaylists.length > 0
                         width: parent.width
                         height: expanded ? pinnedColumn.implicitHeight + 3 : 0
                         visible: height > 0
@@ -258,20 +285,27 @@ Item {
                                         size: 24
                                         iconSize: 15
                                         opacity: pinnedItem.hovered ? 0.85 : 0
-                                        visible: opacity > 0
+                                        visible: opacity > 0.01
                                         tooltip: qsTr("Открепить плейлист")
+
+                                        Behavior on opacity {
+                                            NumberAnimation { duration: Appearance.duration(140); easing.type: Easing.OutCubic }
+                                        }
                                         onClicked: Backend.feature({
                                             action: "toggle_pin_playlist",
                                             uid: pinnedItem.modelData.uid,
                                             kind: pinnedItem.modelData.kind
                                         })
                                     }
-                                    onClicked: Backend.feature({
-                                        action: "open_playlist",
-                                        uid: pinnedItem.modelData.uid,
-                                        kind: pinnedItem.modelData.kind,
-                                        title: pinnedItem.modelData.title ?? "Плейлист"
-                                    })
+                                    onClicked: {
+                                        root.navigationRequested();
+                                        Backend.feature({
+                                            action: "open_playlist",
+                                            uid: pinnedItem.modelData.uid,
+                                            kind: pinnedItem.modelData.kind,
+                                            title: pinnedItem.modelData.title ?? "Плейлист"
+                                        });
+                                    }
                                     TapHandler {
                                         acceptedButtons: Qt.RightButton
                                         onTapped: Backend.feature({
@@ -293,7 +327,7 @@ Item {
                     iconShape: "sunny"
                     symbol: "album"
                     selected: root.activePage === 4
-                    onClicked: { UiState.closeModPage(); Backend.loadAlbums(); }
+                    onClicked: { root.navigationRequested(); UiState.closeModPage(); Backend.loadAlbums(); }
                 }
 
                 NavigationItem {
@@ -303,7 +337,7 @@ Item {
                     iconShape: "clover4"
                     symbol: "group"
                     selected: root.activePage === 5
-                    onClicked: { UiState.closeModPage(); Backend.loadArtists(); }
+                    onClicked: { root.navigationRequested(); UiState.closeModPage(); Backend.loadArtists(); }
                 }
 
                 SectionLabel {
@@ -325,8 +359,8 @@ Item {
                         text: modelData.title || modelData.modName || ""
                         iconShape: modelData.shape || "gem"
                         symbol: modelData.symbol || "extension"
-                        selected: UiState.activeModPageId === entryKey
-                        onClicked: UiState.openModPage(entryKey)
+                        selected: !root.settingsSelected && UiState.activeModPageId === entryKey
+                        onClicked: { root.navigationRequested(); UiState.openModPage(entryKey); }
                     }
                 }
             }
@@ -348,6 +382,7 @@ Item {
             text: qsTr("Настройки")
             iconShape: "cookie12"
             symbol: "settings"
+            selected: root.settingsSelected
             onClicked: root.settingsRequested()
         }
     }

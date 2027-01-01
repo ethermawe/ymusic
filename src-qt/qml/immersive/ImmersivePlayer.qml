@@ -43,7 +43,7 @@ FocusScope {
     property real lastMouseX: -1
     property real lastMouseY: -1
     property real controlsOpacity: 1
-    readonly property bool panelRetainedInDistractionFree: shownPanel === "lyrics" || shownPanel === "queue"
+    readonly property bool panelRetainedInDistractionFree: (shownPanel === "lyrics" && lyricsAvailable) || shownPanel === "queue"
     readonly property real panelDistractionFreeOpacity: panelRetainedInDistractionFree ? 1 : controlsOpacity
 
     NumberAnimation {
@@ -136,7 +136,10 @@ FocusScope {
         }
     }
 
-    readonly property bool usesPanelLayout: panel.length > 0
+    // Keep the selected panel across tracks, even when the lyrics request returns no lines.
+    readonly property bool lyricsAvailable: UiState.lyricsTrackId === Backend.nowId
+        && UiState.lyricsLines.length > 0
+    readonly property bool usesPanelLayout: panel.length > 0 && (panel !== "lyrics" || lyricsAvailable)
     readonly property bool showsSpectrum: AppSettings.visualizersEnabled && AppSettings.immersiveVisualizer && !AppSettings.circularVisualizer
     readonly property bool effectiveUsesPanelLayout: distractionFree && controlsHidden ? panelRetainedInDistractionFree : usesPanelLayout
 
@@ -313,6 +316,13 @@ FocusScope {
         slotContext: ({ scheme: root.scheme })
     }
 
+    Rectangle {
+        anchors.fill: parent
+        color: "black"
+        opacity: root.panel === "lyrics" && root.lyricsAvailable ? 0.34 : 0
+        Behavior on opacity { NumberAnimation { duration: Appearance.duration(240) } }
+    }
+
     HoverHandler {
         cursorShape: (root.distractionFree && root.controlsHidden) ? Qt.BlankCursor : Qt.ArrowCursor
         onPointChanged: {
@@ -469,7 +479,7 @@ FocusScope {
             y: Math.max(18, (AppSettings.windowControlsOnRight ? root.windowControlsTopInset : 0) + 6)
             scheme: root.scheme
             segmentHeight: 30
-            horizontalPadding: 12
+            horizontalPadding: 15
             iconSize: 19
             trackColor: Qt.rgba(1, 1, 1, 0.12)
             indicatorColor: Qt.rgba(1, 1, 1, 0.92)
@@ -533,13 +543,14 @@ FocusScope {
 
         Loader {
             id: panelHost
-            visible: Backend.hasTrack && root.shownPanel.length > 0 && opacity > 0
+            visible: active && opacity > 0
             x: root.panelX + root.panelShift * root.panelSlide
             width: root.panelWidth
             height: root.panelHeight
             anchors.verticalCenter: parent.verticalCenter
             opacity: root.panelOpacity * root.panelDistractionFreeOpacity
             active: Backend.hasTrack && root.shownPanel.length > 0
+                    && (root.shownPanel !== "lyrics" || root.lyricsAvailable)
             sourceComponent: {
                 if (root.shownPanel.startsWith("mod:")) return modPanelComponent;
                 switch (root.shownPanel) {

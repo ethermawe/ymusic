@@ -84,6 +84,34 @@ Item {
         ScrollBar.vertical: StyledScrollBar {}
         FastWheel { target: list }
 
+        displaced: Transition {
+            enabled: !Appearance.performanceMode
+            NumberAnimation {
+                properties: "x,y"
+                duration: Appearance.motion(280)
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Appearance.curves.expressiveDefaultSpatial
+            }
+        }
+        add: Transition {
+            enabled: !Appearance.performanceMode
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Appearance.duration(180); easing.type: Easing.OutCubic }
+                NumberAnimation {
+                    property: "scale"
+                    from: 0.96
+                    to: 1
+                    duration: Appearance.motion(220)
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Appearance.curves.expressiveFastSpatial
+                }
+            }
+        }
+        remove: Transition {
+            enabled: !Appearance.performanceMode
+            NumberAnimation { property: "opacity"; to: 0; duration: Appearance.duration(140); easing.type: Easing.OutCubic }
+        }
+
         header: Column {
             width: list.width - list.leftMargin - list.rightMargin
             spacing: 8

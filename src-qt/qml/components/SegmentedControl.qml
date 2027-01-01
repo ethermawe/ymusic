@@ -226,7 +226,7 @@ Item {
                         readonly property real naturalWidth: label.implicitWidth + (symbol.visible ? symbol.implicitWidth + spacing : 0)
                         anchors.centerIn: parent
                         width: Math.min(naturalWidth, parent.width)
-                        spacing: 6
+                        spacing: label.visible ? 6 : 0
 
                         MaterialSymbol {
                             id: symbol

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(ymusic_qt LANGUAGES CXX)
 include(GNUInstallDirs)
 
-set(YMUSIC_VERSION "0.3.1" CACHE STRING "Application version")
+set(YMUSIC_VERSION "0.4.0" CACHE STRING "Application version")
 string(REGEX REPLACE "^v" "" YMUSIC_VERSION_CLEAN "${YMUSIC_VERSION}")
 string(REGEX MATCHALL "[0-9]+" YMUSIC_VERSION_PARTS "${YMUSIC_VERSION_CLEAN}")
 list(LENGTH YMUSIC_VERSION_PARTS _ymusic_ver_len)
@@ -232,6 +232,7 @@ set(QML_FILES
     qml/components/ShapeButton.qml
     qml/components/ShapeIcon.qml
     qml/components/Snackbar.qml
+    qml/components/SnowfallOverlay.qml
     qml/components/SquiggleRing.qml
     qml/components/Stickers.qml
     qml/components/StyledButton.qml
@@ -268,6 +269,7 @@ set(QML_FILES
     qml/player/QueuePanel.qml
     qml/player/QueueRow.qml
     qml/player/VolumeControl.qml
+    qml/player/YnisonDevicesPopup.qml
     qml/library/ArtworkGlow.qml
     qml/library/CardItem.qml
     qml/library/CollectionHero.qml
@@ -381,6 +383,7 @@ qt_add_shaders(ymusic-qml "ymusic_shaders"
         shaders/ripple.frag
         shaders/rounded_image.frag
         shaders/shape_mask.frag
+        shaders/snowfall.frag
         shaders/soft_shadow.frag
         shaders/soft_shadow.vert
         shaders/spectrum_bars.frag
@@ -518,6 +521,12 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(fast_wheel_test tests/FastWheelTest.cpp)
+    target_link_libraries(fast_wheel_test PRIVATE Qt6::Quick Qt6::Qml)
+    add_test(NAME fast_wheel_test COMMAND fast_wheel_test "${CMAKE_CURRENT_SOURCE_DIR}/qml/components")
+    set_tests_properties(fast_wheel_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
     add_executable(update_checker_test
         tests/UpdateCheckerTest.cpp
         app/UpdateChecker.h

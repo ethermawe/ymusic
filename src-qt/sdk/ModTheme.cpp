@@ -121,11 +121,11 @@ void ModTheme::sync()
 QString ModTheme::fontFamily() const
 {
 #ifndef YMUSIC_SDK_HEADLESS
-    if (AppSettings *s = AppSettings::instance()) {
-        const QString custom = s->customFontFamily().trimmed();
-        if (!custom.isEmpty()) return custom;
-    }
     if (ymusic::Theme *t = ymusic::Theme::instance()) {
+        if (AppSettings *s = AppSettings::instance()) {
+            const QString custom = s->customFontFamily().trimmed();
+            if (t->supportsInterfaceFont(custom)) return custom;
+        }
         return t->fontFamily();
     }
 #endif

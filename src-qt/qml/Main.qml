@@ -37,18 +37,21 @@ ApplicationWindow {
     property real liveSidebarWidth: AppSettings.sidebarWidth
     property bool inspectorResizing: false
     property real liveRightPanelWidth: AppSettings.rightPanelWidth
-    readonly property real maxSidebarWidth: Math.max(160, Math.min(340, layoutWidth - 650))
+    readonly property real maxSidebarWidth: Math.max(sidebar.minimumExpandedWidth, Math.min(sidebar.maximumExpandedWidth, layoutWidth - 650))
     readonly property real desiredRightPanelWidth: inspectorResizing ? liveRightPanelWidth : AppSettings.rightPanelWidth
     readonly property real maxRightPanelWidth: Math.max(200, Math.min(520, layoutWidth - sidebar.width - 436))
     readonly property real activeRightPanelWidth: Math.max(200, Math.min(desiredRightPanelWidth, maxRightPanelWidth))
     readonly property bool rightPanelFits: layoutWidth - sidebar.width - 200 - 32 >= 404
 
-    readonly property bool isModPage: UiState.activeModPageId.length > 0
-    readonly property bool isHome: !isModPage && Backend.page === 0
-    readonly property bool isWavePage: !isModPage && Backend.page === 1
-    readonly property bool isCardsPage: !isModPage && Backend.page >= 3 && Backend.page <= 5
-    readonly property bool isSearchPage: !isModPage && Backend.page === 8
-    readonly property bool isTrackListPage: !isModPage && (Backend.page === 2 || Backend.page === 7
+    property bool settingsOpen: false
+    property bool startupPageApplied: false
+
+    readonly property bool isModPage: !settingsOpen && UiState.activeModPageId.length > 0
+    readonly property bool isHome: !settingsOpen && !isModPage && Backend.page === 0
+    readonly property bool isWavePage: !settingsOpen && !isModPage && Backend.page === 1
+    readonly property bool isCardsPage: !settingsOpen && !isModPage && Backend.page >= 3 && Backend.page <= 5
+    readonly property bool isSearchPage: !settingsOpen && !isModPage && Backend.page === 8
+    readonly property bool isTrackListPage: !settingsOpen && !isModPage && (Backend.page === 2 || Backend.page === 7
         || (!isHome && !isWavePage && !isCardsPage && !isSearchPage))
 
     readonly property bool isMacOS: Qt.platform.os === "osx"
@@ -64,12 +67,42 @@ ApplicationWindow {
     minimumWidth: Math.ceil(500 * zoom)
     minimumHeight: Math.ceil(420 * zoom)
     visible: true
-    title: Backend.hasTrack ? (Backend.nowTitle + " — Yandex Music") : "Yandex Music"
+    title: (Backend.hasTrack && AppSettings.showTrackInTitle) ? (Backend.nowTitle + " — Yandex Music") : "Yandex Music"
     flags: isMacOS ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint)
          : AppSettings.nativeTitleBar ? (Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
          : (Qt.Window | Qt.FramelessWindowHint)
     color: immersiveReveal > 0 ? PlayerStyle.darkScheme.layer0 : Appearance.colors.layer0
     onColorChanged: WindowController.updateTheme(window, window.color)
+
+    readonly property bool panelResizeCursor: onScreen && immersiveReveal === 0
+        && (sidebarHandle.cursorActive || inspectorHandle.cursorActive)
+    onPanelResizeCursorChanged: WindowController.setSidebarResizeCursor(panelResizeCursor)
+    Component.onDestruction: WindowController.setSidebarResizeCursor(false)
+
+    component PanelHandle: MouseArea {
+        id: handle
+        property real startMouseX: 0
+        property real startWidth: 0
+        readonly property bool cursorActive: visible && (containsMouse || pressed)
+        width: 16
+        z: 20
+        hoverEnabled: true
+        preventStealing: true
+        cursorShape: Qt.SizeHorCursor
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: handle.pressed ? 3 : 2
+            height: Math.max(0, parent.height - 24)
+            radius: width / 2
+            color: Appearance.colors.primary
+            opacity: handle.pressed ? 1 : (handle.containsMouse ? 0.72 : 0)
+            Behavior on opacity {
+                enabled: !Appearance.reduceMotion && !Appearance.performanceMode
+                NumberAnimation { duration: Appearance.duration(120) }
+            }
+        }
+    }
 
     function closeCrowdedPanels() {
         if (!rightPanelFits) {
@@ -85,6 +118,9 @@ ApplicationWindow {
         function onShowingQueueChanged() { window.closeCrowdedPanels(); }
         function onToastRequested(message: string) { toast.show(message); }
         function onCreatePlaylistRequested() { createPlaylist.open(); }
+        function onActiveModPageIdChanged() {
+            if (UiState.activeModPageId.length > 0) window.closeSettings();
+        }
         function onSettingsRequested() { window.openSettings(); }
     }
 
@@ -119,12 +155,26 @@ ApplicationWindow {
             window.raise();
             window.requestActivate();
         }
-        const dialog = settingsLoader.item as T.Popup;
-        if (dialog) {
-            dialog.open();
-        } else {
-            settingsLoader.active = true;
-        }
+        topBar.dismissSearch();
+        window.settingsOpen = true;
+    }
+
+    function closeSettings() {
+        if (!window.settingsOpen) return;
+        window.settingsOpen = false;
+        Qt.callLater(() => {
+            if (!window.settingsOpen && ModManager.pendingRestartPrompt) {
+                restartModsDialog.open();
+            }
+        });
+    }
+
+    function applyStartupPage() {
+        if (window.startupPageApplied || !Backend.loggedIn) return;
+        window.startupPageApplied = true;
+        if (AppSettings.startupPage === "wave") Backend.startWave();
+        else if (AppSettings.startupPage === "liked") Backend.loadLikes();
+        else if (AppSettings.startupPage === "playlists") Backend.loadPlaylists();
     }
 
     onClosing: (close) => {
@@ -163,6 +213,7 @@ ApplicationWindow {
         WindowController.attach(window, AppSettings.nativeTitleBar);
         syncOverlayZoom();
         Qt.callLater(window.syncOverlayZoom);
+        Qt.callLater(window.applyStartupPage);
         Qt.callLater(() => {
             const current = Updater.currentVersion;
             if (!current || current.length === 0) return;
@@ -184,6 +235,12 @@ ApplicationWindow {
 
     Connections {
         target: Backend
+        function onLoggedInChanged() {
+            window.applyStartupPage();
+        }
+        function onPageChanged() {
+            window.closeSettings();
+        }
         function onTrackMenuRequested(id, title, available, x, y) {
             trackMenu.prepareFor(id, title, available);
             const s = Math.max(0.01, window.zoom);
@@ -401,13 +458,14 @@ ApplicationWindow {
             anchors.leftMargin: 8
             anchors.bottomMargin: 8
             compact: window.compactWindow || (window.sidebarResizing ? window.sidebarDragCompact : AppSettings.sidebarCollapsed)
-            expandedWidth: window.sidebarResizing
-                ? window.liveSidebarWidth
-                : Math.max(160, Math.min(AppSettings.sidebarWidth, window.maxSidebarWidth))
+            expandedWidth: Math.min(window.maxSidebarWidth,
+                window.sidebarResizing ? window.liveSidebarWidth : AppSettings.sidebarWidth)
             resizing: window.sidebarResizing
             toggleVisible: !window.compactWindow
+            settingsSelected: window.settingsOpen
             onToggleCompactRequested: AppSettings.sidebarCollapsed = !AppSettings.sidebarCollapsed
-            onSettingsRequested: window.openSettings()
+            onNavigationRequested: window.closeSettings()
+            onSettingsRequested: window.settingsOpen ? window.closeSettings() : window.openSettings()
         }
 
         Rectangle {
@@ -432,8 +490,11 @@ ApplicationWindow {
                 Column {
                     anchors.centerIn: parent
                     spacing: 14
-                    visible: !Backend.authReady && Backend.page !== 7
-                    LoadingSpinner { anchors.horizontalCenter: parent.horizontalCenter }
+                    Reveal.shown: !Backend.authReady && Backend.page !== 7
+                    LoadingSpinner {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        running: !Backend.authReady && Backend.page !== 7
+                    }
                     StyledText {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: "Восстановление сессии…"
@@ -445,7 +506,7 @@ ApplicationWindow {
                 PageTransition {
                     id: loginPage
                     anchors.fill: parent
-                    shown: Backend.authReady && !Backend.loggedIn && Backend.page !== 7
+                    shown: !window.settingsOpen && Backend.authReady && !Backend.loggedIn && Backend.page !== 7
 
                     Loader {
                         id: loginView
@@ -523,14 +584,20 @@ ApplicationWindow {
 
                     GridView {
                         id: cardsGrid
+                        objectName: "collectionGrid"
+                        property bool artistRows: false
+                        readonly property bool artists: Backend.page === 5
+                        readonly property bool rows: artists && artistRows
+                        readonly property int artistColumns: Math.max(1, rows ? Math.floor(width / 380) : Math.round(width / 194))
+                        readonly property int portraitSize: Math.max(1, Math.min(208, cellWidth - 24))
                         anchors.fill: parent
                         anchors.leftMargin: Appearance.sizes.pageMargin
                         anchors.rightMargin: Appearance.sizes.pageMargin
                         topMargin: Appearance.sizes.topBarHeight + 12
                         bottomMargin: Appearance.sizes.playerBarClearance
                         clip: true
-                        cellWidth: 194
-                        cellHeight: 264
+                        cellWidth: artists ? Math.max(1, Math.floor(width / artistColumns)) : 194
+                        cellHeight: rows ? 88 : (artists ? portraitSize + 96 : 264)
                         reuseItems: true
                         maximumFlickVelocity: 5000
                         flickDeceleration: 2400
@@ -563,15 +630,16 @@ ApplicationWindow {
 
                         header: Column {
                             width: cardsGrid.width
-                            spacing: 10
-                            bottomPadding: 18
+                            spacing: 8
+                            bottomPadding: 20
 
                             RowLayout {
                                 width: parent.width
                                 spacing: 12
 
                                 TitleText {
-                                    Layout.fillWidth: true
+                                    Layout.fillWidth: Backend.page !== 5
+                                    Layout.minimumWidth: 0
                                     text: Backend.page === 3 ? "Плейлисты"
                                         : (Backend.page === 4 ? "Альбомы"
                                         : (Backend.page === 5 ? "Любимые артисты"
@@ -579,6 +647,36 @@ ApplicationWindow {
                                     font.pixelSize: Appearance.fontSize.huge + 2
                                     font.weight: Font.Bold
                                     elide: Text.ElideRight
+                                }
+
+                                Rectangle {
+                                    visible: Backend.page === 5 && cardsGrid.count > 0
+                                    implicitWidth: artistCount.implicitWidth + 20
+                                    implicitHeight: artistCount.implicitHeight + 8
+                                    radius: height / 2
+                                    color: Appearance.colors.secondaryContainer
+
+                                    StyledText {
+                                        id: artistCount
+                                        anchors.centerIn: parent
+                                        text: cardsGrid.count
+                                        font.weight: Font.DemiBold
+                                        color: Appearance.colors.onSecondaryContainer
+                                    }
+                                }
+
+                                Item { visible: Backend.page === 5; Layout.fillWidth: true }
+
+                                SegmentedControl {
+                                    visible: cardsGrid.artists && cardsGrid.count > 0
+                                    segmentHeight: 32
+                                    horizontalPadding: cardsGrid.width < 520 ? 8 : 16
+                                    segments: [
+                                        Segment { text: "Сетка" },
+                                        Segment { text: "Список" }
+                                    ]
+                                    currentIndex: cardsGrid.artistRows ? 1 : 0
+                                    onActivated: index => cardsGrid.artistRows = index === 1
                                 }
 
                                 TextButton {
@@ -593,7 +691,7 @@ ApplicationWindow {
 
                             StyledText {
                                 width: parent.width
-                                visible: Backend.listSubtitle.length > 0
+                                visible: Backend.page !== 5 && Backend.listSubtitle.length > 0
                                 text: Backend.listSubtitle
                                 color: Appearance.colors.onSurfaceVariant
                             }
@@ -604,17 +702,20 @@ ApplicationWindow {
                             required property var model
                             cardIndex: index
                             cardData: model
-                            width: 178
+                            artistRow: cardsGrid.rows
+                            calmHover: cardsGrid.artists
+                            width: cardsGrid.artists ? Math.max(1, cardsGrid.cellWidth - 12) : 178
+                            artworkSize: artistRow ? 60 : (cardsGrid.artists ? cardsGrid.portraitSize : width)
                         }
                     }
 
                     Column {
                         anchors.centerIn: parent
                         spacing: 12
-                        visible: Backend.cards.count === 0 && Backend.listLoading
+                        Reveal.shown: Backend.cards.count === 0 && Backend.listLoading
                         LoadingSpinner {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            running: visible
+                            running: Backend.cards.count === 0 && Backend.listLoading
                         }
                         StyledText {
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -626,7 +727,7 @@ ApplicationWindow {
                     EmptyState {
                         anchors.centerIn: parent
                         width: Math.min(420, parent.width - 48)
-                        visible: Backend.cards.count === 0 && !Backend.listLoading
+                        Reveal.shown: Backend.cards.count === 0 && !Backend.listLoading
                         symbol: "library_music"
                         title: "Здесь пока пусто"
                         description: "В этом разделе пока нет подборок"
@@ -690,6 +791,28 @@ ApplicationWindow {
                             width: listView.width
                             spacing: 16
 
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.topMargin: 10
+                                Layout.preferredHeight: 44
+                                visible: Backend.isArtistView && !Backend.listLoading && Backend.tracks.count > 0 && Backend.artistTracksHasMore
+
+                                TextButton {
+                                    anchors.centerIn: parent
+                                    variant: TextButton.Tonal
+                                    symbol: Backend.artistTracksLoadingMore ? "hourglass_top" : "expand_more"
+                                    text: {
+                                        if (Backend.artistTracksLoadingMore) return "Загружаем…";
+                                        if (Backend.artistTracksTotal > Backend.tracks.count) {
+                                            return "Показать ещё (" + Backend.tracks.count + " из " + Backend.artistTracksTotal + ")";
+                                        }
+                                        return "Показать ещё";
+                                    }
+                                    enabled: !Backend.artistTracksLoadingMore
+                                    onClicked: Backend.feature({action: "artist_tracks_more"})
+                                }
+                            }
+
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 Layout.topMargin: 18
@@ -739,14 +862,14 @@ ApplicationWindow {
                     Column {
                         anchors.centerIn: parent
                         spacing: 14
-                        visible: Backend.tracks.count === 0 && Backend.listLoading
+                        Reveal.shown: Backend.tracks.count === 0 && Backend.listLoading
                         LoadingSpinner {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            running: visible
+                            running: Backend.tracks.count === 0 && Backend.listLoading
                         }
                         StyledText {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: Backend.page === 1 ? "Настраиваем Мою волну…" : "Загрузка треков…"
+                            text: Backend.page === 1 ? "Подбираем треки…" : "Загрузка треков…"
                             font.pixelSize: Appearance.fontSize.large
                             font.weight: Font.DemiBold
                         }
@@ -760,13 +883,31 @@ ApplicationWindow {
                     EmptyState {
                         anchors.centerIn: parent
                         width: Math.min(440, parent.width - 48)
-                        visible: Backend.tracks.count === 0 && !Backend.listLoading
+                        Reveal.shown: Backend.tracks.count === 0 && !Backend.listLoading
                         symbol: Backend.page === 2 ? "favorite" : "music_note"
                         title: Backend.page === 7 ? "Пока ничего не загружено"
                              : (Backend.page === 2 ? "Пока нет любимых треков" : "Нет треков")
                         description: Backend.page === 7 ? "Откройте меню трека или нажмите «Скачать всё» в коллекции"
                                    : (Backend.page === 2 ? "Отмечайте треки сердцем, чтобы найти их здесь"
                                    : "Треки появятся здесь, когда будут доступны")
+                    }
+                }
+
+                // Full-screen in-app Settings View
+                PageTransition {
+                    id: settingsPage
+                    anchors.fill: parent
+                    z: 10
+                    shown: window.settingsOpen
+
+                    Loader {
+                        id: settingsLoader
+                        anchors.fill: parent
+                        active: settingsPage.everShown
+                        sourceComponent: SettingsDialog {
+                            rightHeaderInset: (window.inAppWindowControls && AppSettings.windowControlsOnRight && !inspector.shown) ? 104 : 0
+                            onCloseRequested: window.closeSettings()
+                        }
                     }
                 }
             }
@@ -794,6 +935,7 @@ ApplicationWindow {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
+                visible: !window.settingsOpen
                 window: window
                 backdropSource: pageContent
                 windowControlsOnRight: window.inAppWindowControls && AppSettings.windowControlsOnRight
@@ -935,13 +1077,15 @@ ApplicationWindow {
             // Floating Pill Player Bar
             FloatingPlayerBar {
                 id: playerBar
-                readonly property bool scrollHidden: UiState.playerBarHiddenByScroll
+                readonly property bool scrollHidden: AppSettings.autoHidePlayerBar
+                    && !window.settingsOpen
+                    && UiState.playerBarHiddenByScroll
                     && !playerBarHover.hovered
                     && !playerBar.progressExpanded
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: window.compactWindow ? 10 : 14
-                width: Math.max(0, Math.min(760, sheet.width - (window.compactWindow ? 24 : 36)))
+                width: Math.max(0, Math.min(872, sheet.width - (window.compactWindow ? 24 : 36)))
                 Reveal.shown: (Backend.loggedIn || Backend.page === 7 || Backend.hasTrack) && !ModManager.playerBarHidden
                 onImmersiveRequested: UiState.openImmersive()
 
@@ -1005,132 +1149,76 @@ ApplicationWindow {
             }
         }
 
-        // Left sidebar mouse resize handle (with drag-to-collapse threshold)
-        Item {
+        PanelHandle {
             id: sidebarHandle
             visible: !window.compactWindow && sidebar.visible
-            x: sidebar.x + sidebar.width - 2
+            x: sidebar.x + sidebar.width + (sheet.anchors.leftMargin - width) / 2
             y: sidebar.y
-            width: 12
             height: sidebar.height
-            z: 20
+            readonly property real midpoint: (sidebar.compactWidth + sidebar.minimumExpandedWidth) / 2
 
-            Rectangle {
-                anchors.centerIn: parent
-                width: sidebarDrag.pressed ? 3 : 2
-                height: sidebarDrag.pressed ? Math.min(84, parent.height * 0.20) : 44
-                radius: width / 2
-                color: sidebarDrag.pressed ? Appearance.colors.primary : Appearance.colors.outlineVariant
-                opacity: (sidebarDrag.containsMouse || sidebarDrag.pressed) ? 0.92 : 0
-
-                Behavior on opacity {
-                    NumberAnimation { duration: Appearance.duration(140) }
-                }
-                Behavior on height {
-                    enabled: !Appearance.performanceMode
-                    ElementMoveFast {}
-                }
+            onPressed: mouse => {
+                startMouseX = mapToItem(shell, mouse.x, mouse.y).x
+                startWidth = sidebar.width
             }
-
-            MouseArea {
-                id: sidebarDrag
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.SizeHorCursor
-                property real startMouseX: 0
-                property real startWidth: 220
-
-                onPressed: (mouse) => {
-                    startMouseX = mapToItem(shell, mouse.x, mouse.y).x;
-                    startWidth = sidebar.width;
-                    window.sidebarDragCompact = sidebar.isCompact;
-                    window.liveSidebarWidth = startWidth;
-                    window.sidebarResizing = true;
+            onPositionChanged: mouse => {
+                if (!pressed) return
+                const dx = mapToItem(shell, mouse.x, mouse.y).x - startMouseX
+                if (!window.sidebarResizing) {
+                    if (Math.abs(dx) < 4) return
+                    window.sidebarDragCompact = sidebar.isCompact
+                    window.liveSidebarWidth = startWidth
+                    window.sidebarResizing = true
                 }
-                onPositionChanged: (mouse) => {
-                    if (!pressed) return;
-                    const curX = mapToItem(shell, mouse.x, mouse.y).x;
-                    const raw = startWidth + (curX - startMouseX);
-                    if (raw <= 122) {
-                        window.sidebarDragCompact = true;
-                        window.liveSidebarWidth = 72;
-                    } else {
-                        window.sidebarDragCompact = false;
-                        window.liveSidebarWidth = Math.max(160, Math.min(window.maxSidebarWidth, raw));
-                    }
-                }
-                onReleased: {
-                    AppSettings.sidebarCollapsed = window.sidebarDragCompact;
-                    if (!window.sidebarDragCompact) {
-                        AppSettings.sidebarWidth = window.liveSidebarWidth;
-                    }
-                    window.sidebarResizing = false;
-                }
-                onCanceled: window.sidebarResizing = false
-                onDoubleClicked: {
-                    window.sidebarResizing = false;
-                    AppSettings.sidebarCollapsed = false;
-                    AppSettings.sidebarWidth = 220;
-                }
+                // Separate thresholds prevent flicker when the pointer pauses near the midpoint.
+                const raw = startWidth + dx
+                const threshold = midpoint + (window.sidebarDragCompact ? 12 : -12)
+                window.sidebarDragCompact = raw < threshold
+                window.liveSidebarWidth = Math.round(Math.max(sidebar.minimumExpandedWidth,
+                    Math.min(window.maxSidebarWidth, raw)))
+            }
+            onReleased: {
+                if (!window.sidebarResizing) return
+                if (!window.sidebarDragCompact)
+                    AppSettings.sidebarWidth = window.liveSidebarWidth
+                AppSettings.sidebarCollapsed = window.sidebarDragCompact
+                window.sidebarResizing = false
+            }
+            onCanceled: window.sidebarResizing = false
+            onDoubleClicked: {
+                window.sidebarResizing = false
+                sidebar.toggleCompactRequested()
             }
         }
 
-        // Right lyrics/queue panel mouse resize handle (no collapse button)
-        Item {
+        PanelHandle {
             id: inspectorHandle
             visible: inspector.shown && inspector.width > 1
-            x: inspector.x - 10
+            x: inspector.x - (sheet.anchors.rightMargin + width) / 2
             y: inspector.y
-            width: 12
             height: inspector.height
-            z: 20
 
-            Rectangle {
-                anchors.centerIn: parent
-                width: inspectorDrag.pressed ? 3 : 2
-                height: inspectorDrag.pressed ? Math.min(84, parent.height * 0.20) : 44
-                radius: width / 2
-                color: inspectorDrag.pressed ? Appearance.colors.primary : Appearance.colors.outlineVariant
-                opacity: (inspectorDrag.containsMouse || inspectorDrag.pressed) ? 0.92 : 0
-
-                Behavior on opacity {
-                    NumberAnimation { duration: Appearance.duration(140) }
-                }
-                Behavior on height {
-                    enabled: !Appearance.performanceMode
-                    ElementMoveFast {}
-                }
+            onPressed: mouse => {
+                startMouseX = mapToItem(shell, mouse.x, mouse.y).x
+                startWidth = inspector.width
             }
-
-            MouseArea {
-                id: inspectorDrag
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.SizeHorCursor
-                property real startMouseX: 0
-                property real startWidth: 320
-
-                onPressed: (mouse) => {
-                    startMouseX = mapToItem(shell, mouse.x, mouse.y).x;
-                    startWidth = inspector.width;
-                    window.liveRightPanelWidth = startWidth;
-                    window.inspectorResizing = true;
-                }
-                onPositionChanged: (mouse) => {
-                    if (!pressed) return;
-                    const curX = mapToItem(shell, mouse.x, mouse.y).x;
-                    const raw = startWidth - (curX - startMouseX);
-                    window.liveRightPanelWidth = Math.max(200, Math.min(window.maxRightPanelWidth, raw));
-                }
-                onReleased: {
-                    AppSettings.rightPanelWidth = window.liveRightPanelWidth;
-                    window.inspectorResizing = false;
-                }
-                onCanceled: window.inspectorResizing = false
-                onDoubleClicked: {
-                    window.inspectorResizing = false;
-                    AppSettings.rightPanelWidth = 320;
-                }
+            onPositionChanged: mouse => {
+                if (!pressed) return
+                const dx = mapToItem(shell, mouse.x, mouse.y).x - startMouseX
+                if (!window.inspectorResizing && Math.abs(dx) < 4) return
+                window.liveRightPanelWidth = Math.round(Math.max(200,
+                    Math.min(window.maxRightPanelWidth, startWidth - dx)))
+                window.inspectorResizing = true
+            }
+            onReleased: {
+                if (!window.inspectorResizing) return
+                AppSettings.rightPanelWidth = window.liveRightPanelWidth
+                window.inspectorResizing = false
+            }
+            onCanceled: window.inspectorResizing = false
+            onDoubleClicked: {
+                window.inspectorResizing = false
+                AppSettings.rightPanelWidth = 320
             }
         }
 
@@ -1180,6 +1268,20 @@ ApplicationWindow {
             windowControlsTopInset: window.inAppWindowControls ? appWindowControls.y + appWindowControls.height : 0
             focus: true
             onCloseRequested: UiState.closeImmersive()
+        }
+    }
+
+    Loader {
+        id: snowfallLoader
+        opacity: 0.5
+        anchors.fill: parent
+        z: 140
+        enabled: false
+        active: AppSettings.snowfallEnabled && !Appearance.reduceMotion && !Appearance.performanceMode
+        asynchronous: true
+        sourceComponent: SnowfallOverlay {
+            active: window.onScreen
+            darkSurface: Theme.dark || window.immersiveReveal > 0.1
         }
     }
 
@@ -1256,24 +1358,6 @@ ApplicationWindow {
             ShapeBurst {}
         }
     }
-    }
-
-    Loader {
-        id: settingsLoader
-        active: false
-        asynchronous: true
-        onLoaded: {
-            const dialog = item as T.Popup;
-            if (dialog) dialog.open();
-        }
-        sourceComponent: SettingsDialog {
-            onClosed: Qt.callLater(() => {
-                const dialog = settingsLoader.item as T.Popup;
-                if (dialog && !dialog.visible && ModManager.pendingRestartPrompt) {
-                    restartModsDialog.open();
-                }
-            })
-        }
     }
 
     StyledDialog {
@@ -1368,22 +1452,33 @@ ApplicationWindow {
     Shortcut {
         sequence: "Ctrl+Alt+Right"
         enabled: Backend.hasTrack && Backend.durationSecs > 0
-        onActivated: Backend.seek(Math.min(1, (Backend.positionSecs + 10) / Backend.durationSecs))
+        onActivated: Backend.seek(Math.min(1, (Backend.positionSecs + AppSettings.seekStepSecs) / Backend.durationSecs))
     }
     Shortcut {
         sequence: "Ctrl+Alt+Left"
         enabled: Backend.hasTrack && Backend.durationSecs > 0
-        onActivated: Backend.seek(Math.max(0, (Backend.positionSecs - 10) / Backend.durationSecs))
+        onActivated: Backend.seek(Math.max(0, (Backend.positionSecs - AppSettings.seekStepSecs) / Backend.durationSecs))
     }
     Shortcut { sequence: "Ctrl+Up"; onActivated: Backend.setVolume(Math.min(1, Backend.volume + AppSettings.volumeStep)) }
     Shortcut { sequence: "Ctrl+Down"; onActivated: Backend.setVolume(Math.max(0, Backend.volume - AppSettings.volumeStep)) }
     Shortcut { sequence: "Ctrl+Alt+M"; onActivated: Backend.toggleMute() }
     Shortcut { sequence: "Ctrl+Alt+S"; enabled: Backend.hasTrack; onActivated: Backend.toggleShuffle() }
     Shortcut { sequence: "Ctrl+Alt+R"; enabled: Backend.hasTrack; onActivated: Backend.toggleRepeat() }
-    Shortcut { sequence: "Ctrl+,"; onActivated: window.openSettings() }
-    Shortcut { sequences: [StandardKey.Back]; enabled: Backend.canGoBack && !UiState.immersiveOpen; onActivated: Backend.goBack() }
-    Shortcut { sequence: "Escape"; enabled: Backend.canGoBack && !UiState.immersiveOpen; onActivated: Backend.goBack() }
-    Shortcut { sequences: [StandardKey.Find, "Ctrl+K"]; enabled: !UiState.immersiveOpen; onActivated: topBar.focusSearch() }
+    Shortcut { sequence: "Ctrl+,"; onActivated: window.settingsOpen ? window.closeSettings() : window.openSettings() }
+    Shortcut { sequence: "Escape"; enabled: window.settingsOpen && !UiState.immersiveOpen; onActivated: window.closeSettings() }
+    Shortcut { sequences: [StandardKey.Back]; enabled: !window.settingsOpen && Backend.canGoBack && !UiState.immersiveOpen; onActivated: Backend.goBack() }
+    Shortcut { sequence: "Escape"; enabled: !window.settingsOpen && Backend.canGoBack && !UiState.immersiveOpen; onActivated: Backend.goBack() }
+    Shortcut {
+        sequences: [StandardKey.Find, "Ctrl+K"]
+        enabled: !UiState.immersiveOpen
+        onActivated: {
+            if (window.settingsOpen && settingsLoader.item) {
+                (settingsLoader.item as SettingsDialog).focusSearch();
+            } else {
+                topBar.focusSearch();
+            }
+        }
+    }
     Shortcut { sequences: ["Ctrl++", "Ctrl+="]; onActivated: window.setZoom(window.zoom + window.zoomStep) }
     Shortcut { sequences: ["Ctrl+-"]; onActivated: window.setZoom(window.zoom - window.zoomStep) }
     Shortcut { sequence: "Ctrl+0"; onActivated: window.setZoom(1.0) }

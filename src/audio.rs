@@ -420,10 +420,10 @@ impl Audio {
     }
 }
 
-const FADE_IN_STEPS: u8 = 12;
-const FADE_IN_TICK: Duration = Duration::from_millis(15);
+const FADE_IN_STEPS: u8 = 5;
+const FADE_IN_TICK: Duration = Duration::from_millis(10);
 const FADE_OUT_PAUSE: Duration = Duration::from_millis(140);
-const FADE_OUT_SWITCH: Duration = Duration::from_millis(90);
+const FADE_OUT_SWITCH: Duration = Duration::from_millis(45);
 
 fn fade_out(player: &Player, from_vol: f32, duration: Duration) {
     if from_vol <= 0.001 || player.is_paused() || player.empty() {
@@ -485,25 +485,30 @@ fn decode_source(
             *cached_backup = None;
             *stream_slot = Some(reader.clone());
             let ext = hint_ext(hint.as_deref());
-            let mut b = Decoder::builder()
-                .with_data(reader.clone())
-                .with_seekable(true)
-                .with_hint(ext);
-            if let Some(len) = reader.byte_len() {
-                b = b.with_byte_len(len);
-            }
-            let primary = b.build();
-            let decoded = match primary {
-                Ok(s) => Ok(s),
-                Err(_) => {
-                    let mut b2 = Decoder::builder()
-                        .with_data(reader.clone())
-                        .with_seekable(true);
-                    if let Some(len) = reader.byte_len() {
-                        b2 = b2.with_byte_len(len);
-                    }
-                    b2.build()
+            let build_seekable = |with_hint: bool| {
+                let mut b = Decoder::builder()
+                    .with_data(reader.reset_clone())
+                    .with_seekable(true);
+                if with_hint {
+                    b = b.with_hint(ext);
                 }
+                if let Some(len) = reader.byte_len() {
+                    b = b.with_byte_len(len);
+                }
+                b.build()
+            };
+            let decoded = if ext == "m4a" {
+                // Для MP4/AAC потоков сначала пробуем non-seekable, чтобы IsoMp4Reader
+                // не сканировал атомы после mdat до самого EOF при старте воспроизведения.
+                Decoder::builder()
+                    .with_data(reader.reset_clone())
+                    .with_seekable(false)
+                    .with_hint("m4a")
+                    .build()
+                    .or_else(|_| build_seekable(true))
+                    .or_else(|_| build_seekable(false))
+            } else {
+                build_seekable(true).or_else(|_| build_seekable(false))
             };
             decoded
                 .map(|s| Box::new(s) as Box<dyn Source<Item = f32> + Send>)
@@ -536,6 +541,7 @@ fn run(
     let mut generation = 0u64;
     let mut pending_gapless_gen: Option<(u64, f32)> = None;
     let mut stream: Option<StreamReader> = None;
+    let mut stream_hint: Option<String> = None;
     let mut outgoing_stream: Option<StreamReader> = None;
     let mut current_cached: Option<(File, u64, Option<String>)> = None;
     let mut target_volume: f32 = 1.0;
@@ -560,6 +566,8 @@ fn run(
                               target_media: f64,
                               current_speed: f32,
                               current_cached: &Option<(File, u64, Option<String>)>,
+                              stream: &Option<StreamReader>,
+                              stream_hint: &Option<String>,
                               spectrum: &Arc<Mutex<SpectrumRing>>,
                               media_pos_us: &Arc<AtomicU64>| {
         let target_media = target_media.max(0.0);
@@ -568,36 +576,67 @@ fn run(
             eprintln!(
                 "[ymusic::audio] try_seek({target_media:.2}s) failed ({err}), attempting reopen fallback"
             );
-            if let Some((file, len, hint)) = current_cached
-                && let Ok(mut cloned) = file.try_clone()
-            {
-                use std::io::Seek;
-                let _ = cloned.seek(std::io::SeekFrom::Start(0));
-                let mut dummy_stream = None;
-                let mut dummy_backup = None;
-                if let Ok(src) = decode_source(
-                    SourceData::Cached {
-                        file: cloned,
-                        len: *len,
-                        hint: hint.clone(),
-                    },
-                    &mut dummy_stream,
-                    &mut dummy_backup,
-                ) {
-                    let was_paused = player.is_paused();
-                    player.clear();
-                    let skipped = src.skip_duration(Duration::from_secs_f64(target_media));
-                    media_pos_us.store((target_media * 1_000_000.0) as u64, Ordering::Relaxed);
-                    player.append(SpectrumTap::new(
-                        skipped,
-                        spectrum.clone(),
-                        media_pos_us.clone(),
-                    ));
-                    if was_paused {
-                        player.pause();
+            let reopened: Option<Box<dyn Source<Item = f32> + Send>> =
+                if let Some((file, len, hint)) = current_cached
+                    && let Ok(mut cloned) = file.try_clone()
+                {
+                    use std::io::Seek;
+                    let _ = cloned.seek(std::io::SeekFrom::Start(0));
+                    let mut dummy_stream = None;
+                    let mut dummy_backup = None;
+                    decode_source(
+                        SourceData::Cached {
+                            file: cloned,
+                            len: *len,
+                            hint: hint.clone(),
+                        },
+                        &mut dummy_stream,
+                        &mut dummy_backup,
+                    )
+                    .ok()
+                } else if let Some(s) = stream
+                    && s.is_done()
+                {
+                    let ext = hint_ext(stream_hint.as_deref());
+                    let build_seekable = |with_hint: bool| {
+                        let mut b = Decoder::builder()
+                            .with_data(s.reset_clone())
+                            .with_seekable(true);
+                        if with_hint {
+                            b = b.with_hint(ext);
+                        }
+                        if let Some(len) = s.byte_len() {
+                            b = b.with_byte_len(len);
+                        }
+                        b.build()
+                    };
+                    build_seekable(true)
+                        .or_else(|_| build_seekable(false))
+                        .ok()
+                        .map(|d| Box::new(d) as Box<dyn Source<Item = f32> + Send>)
+                } else {
+                    None
+                };
+
+            if let Some(mut src) = reopened {
+                let was_paused = player.is_paused();
+                player.clear();
+                let seeked_src: Box<dyn Source<Item = f32> + Send> =
+                    if src.try_seek(Duration::from_secs_f64(target_media)).is_ok() {
+                        src
                     } else {
-                        player.play();
-                    }
+                        Box::new(src.skip_duration(Duration::from_secs_f64(target_media)))
+                    };
+                media_pos_us.store((target_media * 1_000_000.0) as u64, Ordering::Relaxed);
+                player.append(SpectrumTap::new(
+                    seeked_src,
+                    spectrum.clone(),
+                    media_pos_us.clone(),
+                ));
+                if was_paused {
+                    player.pause();
+                } else {
+                    player.play();
                 }
             }
         }
@@ -629,6 +668,10 @@ fn run(
                 fade_in_remaining = 0;
                 generation = new_generation;
                 track_gain = new_gain;
+                stream_hint = match &data {
+                    SourceData::Stream { hint, .. } => hint.clone(),
+                    SourceData::Cached { .. } => None,
+                };
                 let res = decode_source(data, &mut stream, &mut current_cached).map(|s| {
                     player.append(SpectrumTap::new(s, spectrum.clone(), media_pos_us.clone()));
                 });
@@ -675,6 +718,10 @@ fn run(
                     player.clear();
                     generation = new_generation;
                     track_gain = new_gain;
+                    stream_hint = match &data {
+                        SourceData::Stream { hint, .. } => hint.clone(),
+                        SourceData::Cached { .. } => None,
+                    };
                     if let Ok(src) = decode_source(data, &mut stream, &mut current_cached) {
                         player.append(SpectrumTap::new(
                             src,
@@ -699,6 +746,10 @@ fn run(
                     pending_gapless_gen = None;
                     fade_in_remaining = 0;
                     media_pos_us.store(0, Ordering::Relaxed);
+                    stream_hint = match &data {
+                        SourceData::Stream { hint, .. } => hint.clone(),
+                        SourceData::Cached { .. } => None,
+                    };
                     match decode_source(data, &mut stream, &mut current_cached) {
                         Ok(src) => {
                             player.set_speed(current_speed);
@@ -771,6 +822,8 @@ fn run(
                     secs,
                     current_speed,
                     &current_cached,
+                    &stream,
+                    &stream_hint,
                     &spectrum,
                     &media_pos_us,
                 );
@@ -782,6 +835,8 @@ fn run(
                     cur + delta,
                     current_speed,
                     &current_cached,
+                    &stream,
+                    &stream_hint,
                     &spectrum,
                     &media_pos_us,
                 );
@@ -816,6 +871,7 @@ fn run(
                     fade_out(&player, current_volume, FADE_OUT_PAUSE);
                 }
                 release(&mut stream);
+                stream_hint = None;
                 player.clear();
                 spectrum.lock().reset();
                 active = false;
@@ -871,6 +927,7 @@ fn run(
                 current_volume = effective_target(target_volume, sleep_fade, track_gain);
                 player.set_volume(current_volume);
                 stream = None;
+                stream_hint = None;
                 on_event(Event::Ended(generation));
             } else if last_pos_emit.elapsed() >= Duration::from_millis(45) {
                 last_pos_emit = Instant::now();

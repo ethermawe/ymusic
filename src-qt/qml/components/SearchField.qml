@@ -28,6 +28,8 @@ Rectangle {
     readonly property bool editing: input.activeFocus
     property string placeholder: qsTr("Поиск")
     signal accepted()
+    property bool navigateSuggestions: false
+    signal navigate(int direction)
 
     function focusField() {
         input.forceActiveFocus()
@@ -78,6 +80,13 @@ Rectangle {
         font.pixelSize: Appearance.fontSize.small
         onAccepted: root.accepted()
         Keys.onShortcutOverride: (event) => event.accepted = event.key === Qt.Key_Escape
+        Keys.onPressed: (event) => {
+            if (!root.navigateSuggestions || input.inputMethodComposing) return
+            if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
+                event.accepted = true
+                root.navigate(event.key === Qt.Key_Down ? 1 : -1)
+            }
+        }
         Keys.onEscapePressed: {
             if (text.length > 0) {
                 text = ""

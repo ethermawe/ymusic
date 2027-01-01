@@ -95,6 +95,8 @@ class YMusicBackend : public QObject {
     Q_PROPERTY(QString downloadQuality READ downloadQuality NOTIFY featuresChanged)
     Q_PROPERTY(bool normalizeVolume READ normalizeVolume NOTIFY featuresChanged)
     Q_PROPERTY(QString aiMusicBehavior READ aiMusicBehavior NOTIFY featuresChanged)
+    Q_PROPERTY(bool sloplessEnabled READ sloplessEnabled NOTIFY featuresChanged)
+    Q_PROPERTY(bool yandexAiReduction READ yandexAiReduction NOTIFY featuresChanged)
     Q_PROPERTY(bool aiStrictTracks READ aiStrictTracks NOTIFY featuresChanged)
     Q_PROPERTY(bool showAiLabels READ showAiLabels NOTIFY featuresChanged)
     Q_PROPERTY(bool discordConnected READ discordConnected NOTIFY featuresChanged)
@@ -113,6 +115,17 @@ class YMusicBackend : public QObject {
     Q_PROPERTY(bool lastfmSkipAi READ lastfmSkipAi NOTIFY featuresChanged)
     Q_PROPERTY(QString lastfmCustomApiKey READ lastfmCustomApiKey NOTIFY featuresChanged)
     Q_PROPERTY(bool lastfmHasCustomSecret READ lastfmHasCustomSecret NOTIFY featuresChanged)
+    Q_PROPERTY(bool ynisonEnabled READ ynisonEnabled NOTIFY featuresChanged)
+    Q_PROPERTY(bool ynisonConnected READ ynisonConnected NOTIFY featuresChanged)
+    Q_PROPERTY(QString ynisonStatus READ ynisonStatus NOTIFY featuresChanged)
+    Q_PROPERTY(bool ynisonIsError READ ynisonIsError NOTIFY featuresChanged)
+    Q_PROPERTY(QString ynisonDeviceId READ ynisonDeviceId NOTIFY featuresChanged)
+    Q_PROPERTY(QString ynisonDeviceName READ ynisonDeviceName NOTIFY featuresChanged)
+    Q_PROPERTY(QString ynisonActiveDeviceId READ ynisonActiveDeviceId NOTIFY featuresChanged)
+    Q_PROPERTY(bool ynisonIsSelfActive READ ynisonIsSelfActive NOTIFY featuresChanged)
+    Q_PROPERTY(QVariantList ynisonDevices READ ynisonDevices NOTIFY featuresChanged)
+    Q_PROPERTY(QVariantMap ynisonRemoteTrack READ ynisonRemoteTrack NOTIFY featuresChanged)
+    Q_PROPERTY(QString searchSuggestPart READ searchSuggestPart NOTIFY featuresChanged)
     Q_PROPERTY(QVariantList searchSuggestions READ searchSuggestions NOTIFY featuresChanged)
     Q_PROPERTY(QVariantList searchQuickTracks READ searchQuickTracks NOTIFY featuresChanged)
     Q_PROPERTY(QVariantMap searchSuggestBest READ searchSuggestBest NOTIFY featuresChanged)
@@ -120,6 +133,9 @@ class YMusicBackend : public QObject {
     Q_PROPERTY(QVariantList searchHistory READ searchHistory NOTIFY featuresChanged)
     Q_PROPERTY(bool searchHasMore READ searchHasMore NOTIFY featuresChanged)
     Q_PROPERTY(bool searchLoadingMore READ searchLoadingMore NOTIFY featuresChanged)
+    Q_PROPERTY(bool artistTracksHasMore READ artistTracksHasMore NOTIFY featuresChanged)
+    Q_PROPERTY(bool artistTracksLoadingMore READ artistTracksLoadingMore NOTIFY featuresChanged)
+    Q_PROPERTY(int artistTracksTotal READ artistTracksTotal NOTIFY featuresChanged)
 
 public:
     explicit YMusicBackend(QObject *parent = nullptr);
@@ -201,6 +217,8 @@ public:
     QString downloadQuality() const { return m_downloadQuality; }
     bool normalizeVolume() const { return m_normalizeVolume; }
     QString aiMusicBehavior() const { return m_aiMusicBehavior; }
+    bool sloplessEnabled() const { return m_sloplessEnabled; }
+    bool yandexAiReduction() const { return m_yandexAiReduction; }
     bool aiStrictTracks() const { return m_aiStrictTracks; }
     bool showAiLabels() const { return m_showAiLabels; }
     bool discordConnected() const { return m_discordConnected; }
@@ -219,6 +237,17 @@ public:
     bool lastfmSkipAi() const { return m_lastfmSkipAi; }
     QString lastfmCustomApiKey() const { return m_lastfmCustomApiKey; }
     bool lastfmHasCustomSecret() const { return m_lastfmHasCustomSecret; }
+    bool ynisonEnabled() const { return m_ynisonEnabled; }
+    bool ynisonConnected() const { return m_ynisonConnected; }
+    QString ynisonStatus() const { return m_ynisonStatus; }
+    bool ynisonIsError() const { return m_ynisonIsError; }
+    QString ynisonDeviceId() const { return m_ynisonDeviceId; }
+    QString ynisonDeviceName() const { return m_ynisonDeviceName; }
+    QString ynisonActiveDeviceId() const { return m_ynisonActiveDeviceId; }
+    bool ynisonIsSelfActive() const { return m_ynisonIsSelfActive; }
+    QVariantList ynisonDevices() const { return m_ynisonDevices; }
+    QVariantMap ynisonRemoteTrack() const { return m_ynisonRemoteTrack; }
+    QString searchSuggestPart() const { return m_searchSuggestPart; }
     QVariantList searchSuggestions() const { return m_searchSuggestions; }
     QVariantList searchQuickTracks() const { return m_searchQuickTracks; }
     QVariantMap searchSuggestBest() const { return m_searchSuggestBest; }
@@ -226,6 +255,9 @@ public:
     QVariantList searchHistory() const { return m_searchHistory; }
     bool searchHasMore() const { return m_searchHasMore; }
     bool searchLoadingMore() const { return m_searchLoadingMore; }
+    bool artistTracksHasMore() const { return m_artistTracksHasMore; }
+    bool artistTracksLoadingMore() const { return m_artistTracksLoadingMore; }
+    int artistTracksTotal() const { return m_artistTracksTotal; }
     Q_INVOKABLE void feature(const QVariantMap &command);
 
     // Q_INVOKABLE Actions
@@ -260,6 +292,14 @@ public:
     Q_INVOKABLE void setDiscordRpcConfig(bool enabled, const QString &display, const QString &activityType,
                                          bool showWhenPaused, bool showCover, bool showAlbum,
                                          bool showTimestamps, bool showButton);
+    Q_INVOKABLE void setYnisonConfig(bool enabled, const QString &deviceName);
+    Q_INVOKABLE void ynisonSelectDevice(const QString &deviceId);
+    Q_INVOKABLE void ynisonRemoteToggle();
+    Q_INVOKABLE void ynisonRemoteNext();
+    Q_INVOKABLE void ynisonRemotePrev();
+    Q_INVOKABLE void ynisonRemoteSeek(qint64 positionMs);
+    Q_INVOKABLE void ynisonRemoteVolume(const QString &deviceId, qreal volume);
+    Q_INVOKABLE void ynisonReconnect();
 
     Q_INVOKABLE void play(int index);
     Q_INVOKABLE void trackAction(const QString &id, int action);
@@ -333,6 +373,8 @@ private:
     QString m_downloadQuality = "mp3";
     bool m_normalizeVolume = true;
     QString m_aiMusicBehavior = "skip_if_not_liked";
+    bool m_sloplessEnabled = true;
+    bool m_yandexAiReduction = false;
     bool m_aiStrictTracks = false;
     bool m_showAiLabels = true;
     bool m_discordConnected = false;
@@ -351,6 +393,17 @@ private:
     bool m_lastfmSkipAi = true;
     QString m_lastfmCustomApiKey;
     bool m_lastfmHasCustomSecret = false;
+    bool m_ynisonEnabled = true;
+    bool m_ynisonConnected = false;
+    QString m_ynisonStatus = QStringLiteral("Отключено");
+    bool m_ynisonIsError = false;
+    QString m_ynisonDeviceId;
+    QString m_ynisonDeviceName = QStringLiteral("ymusic");
+    QString m_ynisonActiveDeviceId;
+    bool m_ynisonIsSelfActive = false;
+    QVariantList m_ynisonDevices;
+    QVariantMap m_ynisonRemoteTrack;
+    QString m_searchSuggestPart;
     QVariantList m_searchSuggestions;
     QVariantList m_searchQuickTracks;
     QVariantMap m_searchSuggestBest;
@@ -358,6 +411,9 @@ private:
     QVariantList m_searchHistory;
     bool m_searchHasMore = false;
     bool m_searchLoadingMore = false;
+    bool m_artistTracksHasMore = false;
+    bool m_artistTracksLoadingMore = false;
+    int m_artistTracksTotal = 0;
 
     bool m_loggedIn = false;
     bool m_authReady = false;

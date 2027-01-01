@@ -67,8 +67,8 @@ Item {
         ElementMove {}
     }
 
-    implicitWidth: compactHorizontal ? artworkSize + 24 + Math.max(220, details.implicitWidth)
-                                     : Math.max(artworkSize, metadataWidth, transport.implicitWidth)
+    implicitWidth: compactHorizontal ? Math.min(240, Math.max(0, layout.contentHeight - 16)) + 24 + Math.max(220, details.implicitWidth)
+                                     : Math.max(layout.artworkSize, metadataWidth, transport.implicitWidth)
     implicitHeight: content.implicitHeight
 
     Item {

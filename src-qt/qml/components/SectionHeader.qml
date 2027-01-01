@@ -27,6 +27,7 @@ Item {
     property string title
     property string symbol
     property string iconShape: "cookie9"
+    property bool showDivider: true
     property bool showsSeeAll: false
     property string seeAllText: qsTr("Все")
     property string seeAllSymbol: "arrow_forward"
@@ -69,7 +70,7 @@ Item {
         anchors.rightMargin: 14
         anchors.verticalCenter: parent.verticalCenter
         height: 8
-        visible: width > 24
+        visible: root.showDivider && width > 24
         color: Appearance.colors.outlineVariant
     }
 

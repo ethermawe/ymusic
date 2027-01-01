@@ -152,6 +152,7 @@ export component InstallerWindow inherits Window {
     in-out property <string> error-text: "";
 
     callback drag-requested(length, length);
+    callback drag-ended();
     callback minimize-clicked();
     callback close-clicked();
     callback toggle-lang-clicked();
@@ -219,6 +220,8 @@ export component InstallerWindow inherits Window {
                             down-x = self.mouse-x;
                             down-y = self.mouse-y;
                             root.drag-requested(0px, 0px);
+                        } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                            root.drag-ended();
                         }
                     }
                     moved => {

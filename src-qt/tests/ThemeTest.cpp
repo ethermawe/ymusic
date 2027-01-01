@@ -1,3 +1,4 @@
+#include <QFontDatabase>
 #include "AppSettings.h"
 #include "theme/Theme.h"
 
@@ -57,6 +58,15 @@ int main(int argc, char *argv[]) {
 
     AppSettings settings;
     Theme theme(&settings);
+    CHECK(!theme.supportsInterfaceFont(QString()));
+    CHECK(!theme.supportsInterfaceFont(QStringLiteral("@Arial")));
+    CHECK(!theme.supportsInterfaceFont(QStringLiteral("ymusic-missing-font-78651")));
+    const auto fonts = theme.availableFonts();
+    for (const auto &family : fonts) {
+        CHECK(QFontDatabase::isSmoothlyScalable(family));
+        CHECK(QFontDatabase::writingSystems(family).contains(QFontDatabase::Latin));
+        CHECK(QFontDatabase::writingSystems(family).contains(QFontDatabase::Cyrillic));
+    }
     settings.setThemePreset(QStringLiteral("custom"));
     settings.setThemeMode(QStringLiteral("dark"));
     settings.setCustomAccentColor(QStringLiteral("#3b82f6"));

@@ -33,6 +33,7 @@ Item {
     property bool current: false
     property bool hovered: false
     property bool wavy: false
+    property bool calmHover: false
 
     readonly property real effectiveRadius: circular ? width / 2 : radius
     readonly property ArtworkImage cover: art
@@ -58,12 +59,17 @@ Item {
         fallbackKey: root.fallbackKey
         circular: root.circular
         radius: root.radius
-        scale: root.hovered ? 1.015 : 1
+        scale: (root.hovered && !root.calmHover) ? 1.015 : 1
         opacity: UiState.heroTarget === art ? 0 : 1
         waviness: root.wavy ? 3.5 : 0
         borderWidth: root.current ? 2 : 0
         borderColor: Appearance.colors.primary
-        squiggleTurning: root.hovered
+        squiggleColor: Qt.alpha(Appearance.colors.primary, root.hovered || root.current ? 1 : 0.24)
+        Behavior on squiggleColor {
+            enabled: !Appearance.reduceMotion && !Appearance.performanceMode
+            ElementMoveFastColor {}
+        }
+        squiggleTurning: root.hovered && !root.calmHover
 
         Behavior on waviness {
             enabled: !Appearance.performanceMode

@@ -65,8 +65,12 @@
 | Платформа | Формат |
 |---|---|
 | **Arch Linux** | AUR: `yay -S ymusic-bin` *(или `paru -S ymusic-bin`)*, либо `ymusic-*.pkg.tar.zst` |
+| **Ubuntu 24.04 (amd64)** | С версии 0.4.0 — `sudo apt install ./ymusic_0.4.0_amd64.deb` |
+| **AppImage (x86_64)** | С версии 0.4.0 — `chmod +x ymusic-0.4.0-x86_64.AppImage`, затем `./ymusic-0.4.0-x86_64.AppImage` |
 | **Linux (x86_64)** | `ymusic-*-linux-x86_64.tar.zst` / `.tar.gz` |
 | **Windows (x86_64)** | Установщик `ymusic-*-windows-x86_64-setup.exe`, портативный `.exe` или `.zip` |
+
+AppImage и .deb собираются на Ubuntu 24.04 и содержат собственную копию Qt. Для запуска AppImage без FUSE добавьте `--appimage-extract-and-run`. Для других версий замените номер в имени файла.
 
 ## Сборка из исходников
 

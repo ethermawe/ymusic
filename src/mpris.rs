@@ -1,8 +1,8 @@
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use parking_lot::Mutex;
 #[cfg(target_os = "linux")]
 use std::collections::HashMap;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::sync::Arc;
 
 use tokio::runtime::Handle;
@@ -78,10 +78,10 @@ enum Notify {
     Volume,
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub struct Mpris;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 impl Mpris {
     pub fn spawn(_rt: &Handle, _on_action: impl Fn(Action) + Send + Sync + 'static) -> Self {
         Self
@@ -94,6 +94,330 @@ impl Mpris {
     pub fn set_stopped(&self) {}
 
     pub fn set_volume(&self, _volume: f32) {}
+}
+
+#[cfg(target_os = "windows")]
+pub struct Mpris {
+    shared: Arc<Mutex<win_smtc::WinShared>>,
+    hwnd: Arc<std::sync::atomic::AtomicIsize>,
+}
+
+#[cfg(target_os = "windows")]
+impl Mpris {
+    pub fn spawn(_rt: &Handle, on_action: impl Fn(Action) + Send + Sync + 'static) -> Self {
+        let shared = Arc::new(Mutex::new(win_smtc::WinShared::default()));
+        let hwnd = Arc::new(std::sync::atomic::AtomicIsize::new(0));
+        win_smtc::spawn_thread(shared.clone(), hwnd.clone(), Arc::new(on_action));
+        Self { shared, hwnd }
+    }
+
+    pub fn set_track(&self, meta: Meta, status: Status) {
+        {
+            let mut s = self.shared.lock();
+            s.meta = Some(meta);
+            s.status = status;
+            s.position_secs = 0.0;
+            s.dirty_meta = true;
+            s.dirty_status = true;
+        }
+        win_smtc::wake(&self.hwnd);
+    }
+
+    pub fn set_status(&self, status: Status, position_secs: f64) {
+        {
+            let mut s = self.shared.lock();
+            s.status = status;
+            s.position_secs = position_secs.max(0.0);
+            s.dirty_status = true;
+        }
+        win_smtc::wake(&self.hwnd);
+    }
+
+    pub fn set_stopped(&self) {
+        {
+            let mut s = self.shared.lock();
+            s.status = Status::Stopped;
+            s.position_secs = 0.0;
+            s.dirty_status = true;
+        }
+        win_smtc::wake(&self.hwnd);
+    }
+
+    pub fn set_volume(&self, _volume: f32) {}
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for Mpris {
+    fn drop(&mut self) {
+        self.shared.lock().closed = true;
+        win_smtc::quit(&self.hwnd);
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win_smtc {
+    use std::ffi::c_void;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicIsize, Ordering};
+
+    use parking_lot::Mutex;
+    use windows::Foundation::{TimeSpan, TypedEventHandler, Uri};
+    use windows::Media::{
+        MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs,
+        SystemMediaTransportControls, SystemMediaTransportControlsButton,
+        SystemMediaTransportControlsButtonPressedEventArgs,
+        SystemMediaTransportControlsTimelineProperties,
+    };
+    use windows::Storage::Streams::RandomAccessStreamReference;
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+        GetMessageW, MSG, PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage,
+        WINDOW_EX_STYLE, WM_APP, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    };
+    use windows::core::{HSTRING, PCWSTR, Ref, factory};
+
+    use super::{Action, Meta, Status};
+
+    const WM_APP_UPDATE: u32 = WM_APP + 1;
+    const WM_APP_QUIT: u32 = WM_APP + 2;
+
+    #[derive(Default)]
+    pub struct WinShared {
+        pub meta: Option<Meta>,
+        pub status: Status,
+        pub position_secs: f64,
+        pub dirty_meta: bool,
+        pub dirty_status: bool,
+        pub closed: bool,
+    }
+
+    pub fn wake(hwnd: &AtomicIsize) {
+        let raw = hwnd.load(Ordering::Acquire);
+        if raw != 0 {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(raw as *mut c_void)),
+                    WM_APP_UPDATE,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
+    }
+
+    pub fn quit(hwnd: &AtomicIsize) {
+        let raw = hwnd.load(Ordering::Acquire);
+        if raw != 0 {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(raw as *mut c_void)),
+                    WM_APP_QUIT,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
+    }
+
+    pub fn spawn_thread(
+        shared: Arc<Mutex<WinShared>>,
+        hwnd_slot: Arc<AtomicIsize>,
+        on_action: Arc<dyn Fn(Action) + Send + Sync>,
+    ) {
+        let _ = std::thread::Builder::new()
+            .name("ymusic-smtc".into())
+            .spawn(move || {
+                let _ = run_loop(shared, hwnd_slot, on_action);
+            });
+    }
+
+    unsafe extern "system" fn wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+
+    fn run_loop(
+        shared: Arc<Mutex<WinShared>>,
+        hwnd_slot: Arc<AtomicIsize>,
+        on_action: Arc<dyn Fn(Action) + Send + Sync>,
+    ) -> windows::core::Result<()> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok();
+        }
+        struct ComGuard;
+        impl Drop for ComGuard {
+            fn drop(&mut self) {
+                unsafe { CoUninitialize() };
+            }
+        }
+        let _com = ComGuard;
+
+        let class_name = HSTRING::from("YMusicSmtcWindowClass");
+        let hmodule = unsafe { GetModuleHandleW(None)? };
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: hmodule.into(),
+            lpszClassName: PCWSTR(class_name.as_ptr()),
+            ..Default::default()
+        };
+        unsafe {
+            let _ = RegisterClassW(&wc);
+        }
+
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                PCWSTR(class_name.as_ptr()),
+                PCWSTR(HSTRING::from("YMusic").as_ptr()),
+                WS_OVERLAPPEDWINDOW,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                0,
+                0,
+                None,
+                None,
+                Some(hmodule.into()),
+                None,
+            )?
+        };
+
+        let interop: ISystemMediaTransportControlsInterop =
+            factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()?;
+        let smtc: SystemMediaTransportControls = unsafe { interop.GetForWindow(hwnd)? };
+
+        let _ = smtc.SetIsEnabled(true);
+        let _ = smtc.SetIsPlayEnabled(true);
+        let _ = smtc.SetIsPauseEnabled(true);
+        let _ = smtc.SetIsStopEnabled(true);
+        let _ = smtc.SetIsNextEnabled(true);
+        let _ = smtc.SetIsPreviousEnabled(true);
+
+        let cb_btn = on_action.clone();
+        let _btn_token = smtc.ButtonPressed(&TypedEventHandler::new(
+            move |_sender, args: Ref<'_, SystemMediaTransportControlsButtonPressedEventArgs>| {
+                if let Some(args) = args.as_ref()
+                    && let Ok(btn) = args.Button()
+                {
+                    let action = match btn {
+                        SystemMediaTransportControlsButton::Play => Some(Action::Play),
+                        SystemMediaTransportControlsButton::Pause => Some(Action::Pause),
+                        SystemMediaTransportControlsButton::Stop => Some(Action::Stop),
+                        SystemMediaTransportControlsButton::Next => Some(Action::Next),
+                        SystemMediaTransportControlsButton::Previous => Some(Action::Prev),
+                        _ => None,
+                    };
+                    if let Some(a) = action {
+                        cb_btn(a);
+                    }
+                }
+                Ok(())
+            },
+        ))?;
+
+        let cb_seek = on_action;
+        let _seek_token = smtc.PlaybackPositionChangeRequested(&TypedEventHandler::new(
+            move |_sender, args: Ref<'_, PlaybackPositionChangeRequestedEventArgs>| {
+                if let Some(args) = args.as_ref()
+                    && let Ok(ts) = args.RequestedPlaybackPosition()
+                {
+                    let secs = (ts.Duration as f64 / 10_000_000.0).max(0.0);
+                    cb_seek(Action::SeekAbsolute(secs));
+                }
+                Ok(())
+            },
+        ))?;
+
+        hwnd_slot.store(hwnd.0 as isize, Ordering::Release);
+        apply_pending(&smtc, &shared);
+
+        let mut msg = MSG::default();
+        while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+            if msg.message == WM_APP_QUIT || shared.lock().closed {
+                unsafe { PostQuitMessage(0) };
+                break;
+            }
+            if msg.message == WM_APP_UPDATE {
+                apply_pending(&smtc, &shared);
+                continue;
+            }
+            unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+
+        hwnd_slot.store(0, Ordering::Release);
+        let _ = smtc.SetIsEnabled(false);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+        Ok(())
+    }
+
+    fn apply_pending(smtc: &SystemMediaTransportControls, shared: &Mutex<WinShared>) {
+        let (meta, status, position_secs, dirty_meta, dirty_status) = {
+            let mut s = shared.lock();
+            let dm = s.dirty_meta;
+            let ds = s.dirty_status;
+            s.dirty_meta = false;
+            s.dirty_status = false;
+            (s.meta.clone(), s.status, s.position_secs, dm, ds)
+        };
+
+        if dirty_meta && let Some(ref meta) = meta {
+            if let Ok(updater) = smtc.DisplayUpdater() {
+                let _ = updater.SetType(MediaPlaybackType::Music);
+                if let Ok(music) = updater.MusicProperties() {
+                    let _ = music.SetTitle(&HSTRING::from(&meta.title));
+                    let _ = music.SetArtist(&HSTRING::from(&meta.artists));
+                }
+                if let Some(ref url) = meta.cover_url
+                    && let Ok(uri) = Uri::CreateUri(&HSTRING::from(url))
+                    && let Ok(thumb) = RandomAccessStreamReference::CreateFromUri(&uri)
+                {
+                    let _ = updater.SetThumbnail(&thumb);
+                }
+                let _ = updater.Update();
+            }
+        }
+
+        if dirty_status || dirty_meta {
+            let win_status = match status {
+                Status::Playing => MediaPlaybackStatus::Playing,
+                Status::Paused => MediaPlaybackStatus::Paused,
+                Status::Stopped => MediaPlaybackStatus::Stopped,
+            };
+            let _ = smtc.SetPlaybackStatus(win_status);
+
+            let duration_100ns = meta
+                .as_ref()
+                .map(|m| m.duration_us.saturating_mul(10))
+                .unwrap_or(0);
+            let pos_100ns = (position_secs.max(0.0) * 10_000_000.0) as i64;
+            if let Ok(timeline) = SystemMediaTransportControlsTimelineProperties::new() {
+                let _ = timeline.SetStartTime(TimeSpan { Duration: 0 });
+                let _ = timeline.SetMinSeekTime(TimeSpan { Duration: 0 });
+                let _ = timeline.SetEndTime(TimeSpan {
+                    Duration: duration_100ns,
+                });
+                let _ = timeline.SetMaxSeekTime(TimeSpan {
+                    Duration: duration_100ns,
+                });
+                let _ = timeline.SetPosition(TimeSpan {
+                    Duration: pos_100ns.min(duration_100ns.max(pos_100ns)),
+                });
+                let _ = smtc.UpdateTimelineProperties(&timeline);
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
